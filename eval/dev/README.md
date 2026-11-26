@@ -1,0 +1,1 @@
+Development questions for retrieval/response smoke tests only. Do not score as blind test or train/tune to their reference answers. Keep Navisio answers and ground truth separate from this coding workspace.

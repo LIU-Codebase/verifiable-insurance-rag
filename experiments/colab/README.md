@@ -1,0 +1,1 @@
+Optional future GPU/model experiments go here. Local VS Code Python and Google Colab runtimes are separate: sync through git/Drive or explicit uploads. Keep the comparison core local and testable without Colab.

@@ -1,0 +1,128 @@
+{
+  "sections": {
+    "fire": [
+      "fire",
+      "incendio"
+    ],
+    "property damage": [
+      "property damage",
+      "danni ai beni",
+      "danni materiali"
+    ],
+    "theft": [
+      "theft",
+      "furto"
+    ],
+    "RCT": [
+      "rct",
+      "r.c.t.",
+      "third party liability",
+      "responsabilità civile danni a terzi",
+      "responsabilità civile dell'esercizio dell'attività"
+    ],
+    "RCP": [
+      "rcp",
+      "r.c.p.",
+      "product liability",
+      "responsabilità civile prodotti"
+    ],
+    "business interruption": [
+      "business interruption",
+      "interruzione di attività",
+      "danni indiretti"
+    ]
+  },
+  "concepts": {
+    "basic coverage": [
+      "basic",
+      "base",
+      "garanzia base",
+      "garanzia principale"
+    ],
+    "all risks": [
+      "all risks"
+    ],
+    "exclusions": [
+      "excluded",
+      "exclusions",
+      "esclusioni",
+      "rischi esclusi",
+      "exclusion",
+      "esclusione"
+    ],
+    "exceptions": [
+      "exception",
+      "exceptions",
+      "eccezioni",
+      "deroga"
+    ],
+    "notification": [
+      "notification",
+      "notice",
+      "denuncia"
+    ],
+    "deductible": [
+      "deductible",
+      "franchigia"
+    ],
+    "percentage excess": [
+      "percentage excess",
+      "scoperto"
+    ],
+    "limit": [
+      "limit",
+      "limits",
+      "limite",
+      "limiti",
+      "massimale"
+    ],
+    "optional cover": [
+      "optional",
+      "facoltativa",
+      "opzionale",
+      "optional guarantee",
+      "garanzie facoltative"
+    ],
+    "premium": [
+      "premium payment",
+      "annual premium",
+      "pagamento del premio",
+      "premio annuo"
+    ],
+    "territory": [
+      "territory",
+      "territorial",
+      "territoriale"
+    ],
+    "coverage scope": [
+      "coverage",
+      "copertura",
+      "oggetto dell’assicurazione",
+      "cosa assicuriamo",
+      "rischi assicurati",
+      "garanzie prestate"
+    ],
+    "indemnity formula": [
+      "indemnity formula",
+      "indemnity calculation",
+      "calcolo dell’indennizzo",
+      "determinazione del danno"
+    ],
+    "trigger": [
+      "trigger",
+      "triggers",
+      "presupposti",
+      "condizioni di operatività"
+    ],
+    "deadline": [
+      "deadline",
+      "deadlines",
+      "termine",
+      "termini"
+    ],
+    "named perils": [
+      "named perils",
+      "rischi nominati"
+    ]
+  }
+}
