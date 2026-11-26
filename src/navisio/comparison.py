@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from dataclasses import replace
 from itertools import combinations
 
 from .contract import REFERENCE, normalized
@@ -32,6 +33,29 @@ def relationships(
     rows = []
     for f in facts:
         source = ledger[f.governing_evidence_id]
+        if (
+            f.fact_type == "coverage_dependency"
+            and f.interruption
+            and f.interruption.referenced_section
+        ):
+            rows.append(
+                ProvisionRelationship(
+                    f.doc_id,
+                    f.edition,
+                    f.insurance_section,
+                    f.fact_id,
+                    f.article,
+                    f.subclause,
+                    None,
+                    None,
+                    "depends_on_section",
+                    "identified_in_governing_wording",
+                    f.wording,
+                    f.activation_conditions,
+                    f.supporting_evidence_ids,
+                    target_section=f.interruption.referenced_section,
+                )
+            )
         if f.fact_type == "optional_guarantee":
             group = any(group_rule(source.quote))
             rows.append(
@@ -185,8 +209,21 @@ def guarantee_context(ev):
 
 
 def keys_for(f):
+    bi = {
+        "business_interruption_trigger": "interruption_trigger",
+        "coverage_dependency": "coverage_dependency",
+        "indemnity_basis": "indemnity_basis",
+        "waiting_period": "waiting_period",
+        "indemnity_period": "indemnity_period",
+        "coverage_duration": "coverage_duration",
+    }
+    if f.fact_type in bi and f.concept not in {"named extension", "expense component"}:
+        return (bi[f.fact_type], "insured interruption"), f.normalized_value
     if f.fact_type == "notification_deadline":
-        return ("notification_deadline", "claims notice"), f.normalized_value
+        return (
+            "notification_deadline",
+            "authority report" if f.concept == "authority report" else "claims notice",
+        ), f.normalized_value
     if f.fact_type == "coverage_basis":
         return ("coverage_basis", "section grant"), f.normalized_value
     if f.fact_type == "coverage_limit":
@@ -272,17 +309,73 @@ def decide(concept, rows, sides):
             "same" if a == b else "different"
         ), f"The nominal limits are EUR {a} and EUR {b} on matching documented terms."
     if concept == "notification_deadline":
-        contexts = {f.numeric_context for rr in rows for f, _ in rr}
-        if len(contexts) != 1 or any(
-            f.applicability != "product_wording" for rr in rows for f, _ in rr
+        clocks = [r[0][0].deadline for r in rows]
+        left, right = clocks
+        if (
+            not left
+            or not right
+            or (left.unit, left.day_type) != (right.unit, right.day_type)
+            or any(len({f.deadline for f, _ in rr}) != 1 for rr in rows)
         ):
             return (
                 "not_comparable",
-                f"The notice periods are {a} and {b} days, respectively. Their starting conditions or activation differ.",
+                "The time units, day-count conventions or obligations differ.",
+            )
+        if (
+            left.recipients != right.recipients
+            and not set(left.recipients) & set(right.recipients)
+            and "not_stated_in_wording" not in (*left.recipients, *right.recipients)
+        ):
+            return "not_comparable", "The notices are directed to different recipients."
+        periods = f"{a} {left.unit} from {' or '.join(left.triggers)} versus {b} {right.unit} from {' or '.join(right.triggers)}."
+        if left.triggers != right.triggers:
+            if set(left.triggers) & set(right.triggers):
+                difference = abs(left.quantity - right.quantity)
+                return (
+                    "conditional_difference",
+                    periods
+                    + f" On the shared trigger the nominal durations differ by {difference} {left.unit}.",
+                )
+            return (
+                "conditional_difference",
+                periods
+                + " The durations are stated against separate starting conditions.",
+            )
+        return (
+            "same" if a == b else "different"
+        ), periods + " This compares the base notice periods."
+    if concept in {"interruption_trigger", "coverage_dependency"}:
+        purchases = [
+            any(f.interruption.purchase_requirement for f, _ in rr) for rr in rows
+        ]
+        if concept == "coverage_dependency" and purchases[0] != purchases[1]:
+            return (
+                "conditional_difference",
+                "Both grants require an indemnifiable property loss. An express purchase requirement was extracted for one underlying section; the other grant does not establish customer activation.",
             )
         return (
             ("same" if a == b else "different"),
-            f"The primary insurer notice periods are {a} and {b} days on the same stated clock.",
+            f"The baseline triggers are {a} and {b}. Direct-payment exceptions and insured locations qualify the grants.",
+        )
+    if concept == "indemnity_basis":
+        return (
+            ("same" if a == b else "different"),
+            f"The measurement methods are {a} and {b}, respectively. The amounts depend on the schedule and actual loss.",
+        )
+    if concept in {"waiting_period", "indemnity_period", "coverage_duration"}:
+        terms = [f.interruption for rr in rows for f, _ in rr]
+        if (
+            all(t.period_quantity is not None for t in terms)
+            and len({t.period_unit for t in terms}) == 1
+        ):
+            return (
+                ("same" if a == b else "different"),
+                f"The stated {concept.replace('_', ' ')} values are {a} and {b} {terms[0].period_unit}.",
+            )
+    if concept in {"waiting_period", "indemnity_period"}:
+        return (
+            "insufficient_evidence",
+            "The period provisions are documented; their numerical duration and applicable conditions cannot both be established on equivalent terms.",
         )
     if concept == "coverage_basis":
         if any(f.applicability != "product_wording" for rr in rows for f, _ in rr):
@@ -332,6 +425,60 @@ def decide(concept, rows, sides):
     )
 
 
+def comparison_qualifiers(concept, side, base, facts, ledger):
+    """Keep supplemental provisions within the same edition and governing subject."""
+    for fact in facts:
+        if (fact.doc_id, fact.edition) != (side.doc_id, side.edition):
+            continue
+        if concept == "notification_deadline":
+            if (
+                fact.fact_type == "deadline_extension"
+                and fact.deadline
+                and any(
+                    (item.article, item.subclause) in fact.deadline.targets
+                    for item in base
+                )
+            ):
+                yield fact
+            continue
+        if (
+            fact.insurance_section not in side.sections
+            or section_key(fact.insurance_section) != "business interruption"
+        ):
+            continue
+        ev = ledger[fact.governing_evidence_id]
+        if (
+            concept == "indemnity_basis"
+            and fact.fact_type == "indemnity_formula"
+            and fact.normalized_value in side.values
+            and any(
+                guarantee_context(ev)
+                == guarantee_context(ledger[b.governing_evidence_id])
+                for b in base
+            )
+        ):
+            yield fact
+        if (
+            concept in {"interruption_trigger", "coverage_dependency"}
+            and fact.fact_type == "payment_qualification"
+            and not fact.activation_conditions
+        ):
+            cites_grant = any(
+                link.evidence_id in side.evidence_ids
+                and link.relation.startswith("explicit reference")
+                for link in ev.related_evidence
+            )
+            names_section = any(
+                item.interruption
+                and item.interruption.referenced_section
+                and normalized(item.interruption.referenced_section)
+                in normalized(ev.heading_path)
+                for item in base
+            )
+            if cites_grant or names_section:
+                yield fact
+
+
 def compare_products(
     query: Query,
     docs: list[Document],
@@ -379,8 +526,26 @@ def compare_products(
             topics = set(query.topics)
             if topics & {"notification", "deadline"}:
                 targets.append(("notification_deadline", "claims notice"))
+            for topic, kind in (
+                ("waiting period", "waiting_period"),
+                ("indemnity period", "indemnity_period"),
+            ):
+                if (
+                    scope == "business interruption"
+                    and topic in topics
+                    and "trigger" not in topics
+                ):
+                    targets.append((kind, "insured interruption"))
             if "trigger" in topics:
-                targets.append(("interruption_trigger", "insured interruption"))
+                targets.extend(
+                    (k, "insured interruption")
+                    for k in (
+                        "interruption_trigger",
+                        "coverage_dependency",
+                        "waiting_period",
+                        "indemnity_period",
+                    )
+                )
             if "indemnity formula" in topics or (
                 scope == "business interruption" and "indemnity" in query.terms
             ):
@@ -438,6 +603,45 @@ def compare_products(
                     gaps.append(
                         "Customer-specific values or activation require the policy schedule."
                     )
+                qualified = []
+                for side, rr in zip(sides, pair, strict=True):
+                    base = [f for f, _ in rr]
+                    extra = list(
+                        comparison_qualifiers(concept, side, base, facts, ledger)
+                    )
+                    for f in extra:
+                        if f.fact_type == "deadline_extension":
+                            wording = (
+                                "The extension doubles this base period"
+                                if f.normalized_value == "double_stated_period"
+                                else f"The extended period is {f.deadline.quantity} {f.deadline.unit}"
+                            )
+                            status = (
+                                "subject to schedule activation."
+                                if f.review_status == "established"
+                                else "subject to confirmation of its applicability."
+                            )
+                            gaps.append(f"{side.product}: {wording}, {status}")
+                    qualified.append(
+                        replace(
+                            side,
+                            qualification_fact_ids=tuple(f.fact_id for f in extra),
+                            condition_evidence=unique(
+                                e for f in extra for e in f.supporting_evidence_ids
+                            ),
+                            activation_evidence=unique(
+                                (
+                                    *side.activation_evidence,
+                                    *(
+                                        e
+                                        for f in extra
+                                        for e in f.activation_conditions
+                                    ),
+                                )
+                            ),
+                        )
+                    )
+                sides = tuple(qualified)
                 key = [
                     scope,
                     concept,

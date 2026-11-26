@@ -19,6 +19,8 @@ class DeterministicPlanner:
             "deadline": "condition",
             "indemnity formula": "indemnity_formula",
             "trigger": "condition",
+            "waiting period": "time_deductible",
+            "indemnity period": "benefit_period",
             "exceptions": "exception",
             "exclusions": "exclusion",
             "deductible": "deductible",
@@ -42,5 +44,17 @@ class DeterministicPlanner:
         if "exclusions" in topics:
             tasks.append("exception")
         if "business interruption" in query.sections:
+            if topics & {"trigger", "indemnity formula"} or "indemnity" in query.terms:
+                tasks = [
+                    "underlying_loss",
+                    "measurement",
+                    "direct_payment",
+                    "time_deductible",
+                    "benefit_period",
+                    "exclusion",
+                    "optional_dependency",
+                    "optional_guarantee",
+                    *tasks,
+                ]
             tasks.append("condition")
         return replace(query, investigations=tuple(dict.fromkeys(tasks)))

@@ -1,6 +1,6 @@
 # Navisio comparison engine
 
-Phase 2B.2 retrieves contractual passages, extracts evidence-bound facts and compares matching product terms from two or more registered insurance documents. It runs locally on Python 3.11+ using the standard library at runtime.
+Phase 2B.3 retrieves contractual passages, extracts evidence-bound facts and compares matching product terms from two or more registered insurance documents. It runs locally on Python 3.11+ using the standard library at runtime.
 
 ## Run the Zurich and Allianz example
 
@@ -19,7 +19,7 @@ python3 -m venv .venv
 .venv/bin/navisio-compare compare \
   --question 'Compare the basic fire/property-damage coverage approach in Zurich Impresa and Allianz Impresa Sicura. Does the label “All Risks” mean every event is insured?' \
   --documents zurich_impresa_cga allianz_impresa_sicura_2026 \
-  --top-k 12 --expansion-depth 2 --out outputs/phase2b2/BIZ-DEV-01
+  --top-k 14 --expansion-depth 2 --out outputs/phase2b3/BIZ-DEV-01
 ```
 
 BIZ-DEV-01 uses the Zurich policy alias `zurich_impresa_2023`. The command selects the corresponding 03/2023 edition using its manifest ID `zurich_impresa_cga`. Aliases are resolved manually for this example. The engine only accepts registry IDs.
@@ -65,13 +65,41 @@ Candidate rank reflects selection order. The numeric score is the underlying lex
 `comparisons.json` contains the pairwise comparison items and a ledger of qualification relationships. Both arrays are also embedded in `result.json`. A comparison identifies its canonical section and guarantee, the product editions, governing fact IDs, exact source evidence and outstanding questions. The full run includes `facts.json`, `evidence.json` and `report.md`. Corpus validation, extraction, comparison and tests all run locally.
 
 - `same` and `different` describe the named attribute only. Two products can have the same primary notice period and different obligations to notify other recipients.
-- `conditional_difference` requires affirmative wording for automatic inclusion on one side and express activation of the same named guarantee on the other. Customer activation remains unknown.
+- For guarantee activation, `conditional_difference` requires affirmative wording for automatic inclusion on one side and express activation of the same named guarantee on the other. Customer activation remains unknown.
 - `not_comparable` covers mismatched or incomplete measurement terms. A notice period includes its start condition. Comparable nominal EUR limits require explicit matching currency, period, valuation, activation and deductible/excess terms.
 - `insufficient_evidence` identifies a requested attribute lacking established facts. The top-level `product_facts_available` can coexist with this outcome when other product facts were extracted.
 - A relationship records its source fact, target article and any referenced letter. For `letter_anchor`, `target_span` locates the visible target passage within the last cited chunk, using zero-based character offsets and an exclusive end. The target may continue in another chunk. Unresolved references and unmapped groups of optional guarantees retain their original wording. A relationship establishes the location referenced by a clause. Its effect on a customer's claim still requires interpretation.
 - Rankings, facts and comparison IDs are deterministic for the same ordered selection and source revision. Reported execution times vary.
 
-The three development demonstrations use identical settings of 12 passages per document and expansion depth two. Their findings and limitations are in the [implementation status](IMPLEMENTATION_STATUS.md).
+The three development demonstrations use identical settings of 14 passages per document and expansion depth two. Their findings and limitations are in the [implementation status](IMPLEMENTATION_STATUS.md).
+
+## Business interruption and notice periods
+
+In a recognized business-interruption section, the engine looks for governing grants, references to the underlying damage section, payment qualifications, measurement clauses, duration provisions and exclusions. An `interruption` record can carry the named section, purchase condition, measurement basis, formula text, expressions, parameters, limits and qualifications. Expense components stay separate from primary payment methods. Literal formula text and upstream mathematical notation retain their original order and sign. Inputs and customer-specific amounts remain unvalued.
+
+A `deadline` record separates quantity, unit, day-count convention, alternative starting events, recipients identified in the passage and original conditions. An unspecified day-count convention stays unspecified. `same` can describe the **base** period even when a separately cited option modifies it. `conditional_difference` reports comparable nominal durations with different starting triggers. Authority reports are recorded separately. The result does not compute calendar dates.
+
+Each comparison side carries the governing fact IDs and `qualification_fact_ids`. Follow the latter and `condition_evidence` for direct-payment exceptions, formula provisions and targeted notice extensions. A schedule-dependent extension can be associated across sections only within the same product edition and for an explicitly named article and subclause. The parser recognizes selected Italian drafting forms. Unparsed references remain in the original wording.
+
+To reproduce the three development demonstrations from the project root:
+
+```bash
+.venv/bin/python - <<'PYTHON'
+import csv
+import subprocess
+from pathlib import Path
+
+with Path("eval/dev/questions_only.csv").open(encoding="utf-8-sig") as source:
+    for row in csv.DictReader(source):
+        if row["question_id"] in {"BIZ-DEV-01", "BIZ-DEV-02", "BIZ-DEV-03"}:
+            subprocess.run([
+                ".venv/bin/navisio-compare", "compare", "--question", row["question_en"],
+                "--documents", "zurich_impresa_cga", "allianz_impresa_sicura_2026",
+                "--top-k", "14", "--expansion-depth", "2",
+                "--out", str(Path("outputs/phase2b3") / row["question_id"]),
+            ], check=True)
+PYTHON
+```
 
 ## Structured facts
 

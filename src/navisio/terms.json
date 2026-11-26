@@ -123,6 +123,17 @@
     "named perils": [
       "named perils",
       "rischi nominati"
+    ],
+    "waiting period": [
+      "waiting period",
+      "time deductible",
+      "franchigia temporale",
+      "periodo di franchigia"
+    ],
+    "indemnity period": [
+      "indemnity period",
+      "period of indemnity",
+      "periodo di indennizzo"
     ]
   }
 }

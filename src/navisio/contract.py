@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import replace
 
+from . import deadlines, interruption
 from .models import Chunk, Document, Hit, Query
 from .qualification import labels
 from .retrieval import LexicalRetriever, terminology, words
@@ -63,6 +64,8 @@ class Structure:
                 number = heading_number[1]
                 self.numbers[number].add(sid)
             self.roles[cid] = labels(leaf)
+            if interruption.in_bi(root(chunk)):
+                self.roles[cid] += tuple(interruption.retrieval_roles(chunk))
             if any(group_rule(chunk.text)):
                 self.roles[cid] += ("optional_guarantee",)
             section = root(chunk)
@@ -200,6 +203,33 @@ class ContractRetriever:
         if requested and not chosen:
             return []
 
+        if "notification_requirement" in query.investigations:
+            for scope in query.sections:
+                for c in pool:
+                    if scope in index.scopes[root(c)] and deadlines.NOTICE.search(
+                        c.text
+                    ):
+                        add(c, "Primary notice in requested section")
+                        break
+            for c in doc.chunks.values():
+                if deadlines.EXTENSION.search(c.heading_path.rsplit(">", 1)[-1]):
+                    add(
+                        c,
+                        "Candidate extension; applicability requires an explicit target",
+                    )
+                    for parent in doc.chunks.values():
+                        gate = deadlines.ACTIVATION.search(parent.text)
+                        if (
+                            gate
+                            and root(parent) == root(c)
+                            and (index.article[c.chunk_id] or "").startswith(
+                                gate[1] + "."
+                            )
+                        ):
+                            add(
+                                parent,
+                                "Activation wording for numbered extension group",
+                            )
         # Search for governing headings within the requested subject. A reference
         # to coverage in a specialty clause body cannot promote it to a base clause.
         for task in query.investigations:

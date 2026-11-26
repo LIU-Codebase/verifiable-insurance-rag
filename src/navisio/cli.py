@@ -45,6 +45,11 @@ def markdown(result: ComparisonResult) -> str:
                     f"- {side.product} ({side.edition}) · {', '.join(side.fact_ids)} · "
                     f"{', '.join(side.evidence_ids)}"
                 )
+                if side.qualification_fact_ids:
+                    lines.append(
+                        "  - Qualifying facts: "
+                        + ", ".join(side.qualification_fact_ids)
+                    )
                 if side.numeric_contexts:
                     lines.append(
                         "  - Measurement terms: "
@@ -64,7 +69,7 @@ def markdown(result: ComparisonResult) -> str:
     if result.relationships:
         lines.extend(["### Qualifications in the selected passages", ""])
     for rel in result.relationships:
-        target = rel.target_article or "following guarantees"
+        target = rel.target_section or rel.target_article or "following guarantees"
         if rel.target_subclause:
             target += f"({rel.target_subclause})"
         lines.append(
@@ -91,6 +96,17 @@ def markdown(result: ComparisonResult) -> str:
                     f"Article {fact.article or 'unnumbered'}, chunk pages {', '.join(map(str, fact.pages))}. "
                     f"`{fact.fact_id}`"
                 )
+                if fact.interruption:
+                    t = fact.interruption
+                    for label, value in (
+                        ("Depends on", t.referenced_section),
+                        ("Purchase condition", t.purchase_requirement),
+                        ("Measurement", t.measurement_basis),
+                    ):
+                        if value:
+                            lines.append(f"  - {label}: {value}")
+                    if t.parameters:
+                        lines.append("  - Formula inputs: " + ", ".join(t.parameters))
             lines.extend(
                 [
                     "",

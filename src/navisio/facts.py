@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import replace
 
+from . import deadlines, interruption
 from .adapter import DataError
 from .contract import REFERENCE, references
 from .models import ContractFact, Evidence, FactType, PotentialConflict
@@ -122,6 +123,8 @@ def validate_fact(fact: ContractFact, ledger: dict[str, Evidence]) -> None:
             candidate.fact_id == fact.fact_id
             and candidate.normalized_value == fact.normalized_value
             and candidate.review_status == "established"
+            and candidate.interruption == fact.interruption
+            and candidate.deadline == fact.deadline
             and candidate.numeric_context == fact.numeric_context
             and candidate.subclause == fact.subclause
             and candidate.wording_field == fact.wording_field
@@ -202,7 +205,7 @@ def passage_facts(ev: Evidence, section: list[Evidence]):
     ) and (
         re.match(r"[a-z]\) ", body)
         or re.match(
-            r"(?:l.impresa non è obbligata|sono (?:sempre )?esclusi)",
+            r"(?:l.impresa non è obbligata|sono (?:sempre )?esclusi|sono escluse le perdite|l.impresa non risponde dei danni derivanti da)",
             body,
             re.IGNORECASE,
         )
@@ -243,39 +246,8 @@ def passage_facts(ev: Evidence, section: list[Evidence]):
             applicability="contractual_condition",
             customer_applicability="unknown",
         )
-    # Initial insurer notice only. Other recipients and unrelated time windows
-    # in the same article (e.g. police reports) have a different subject.
-    if re.fullmatch(
-        r"Obblighi|Denuncia (?:di|del) Sinistro", leaf, re.IGNORECASE
-    ) and re.search(r"\bdeve\s*:", body[:180], re.IGNORECASE):
-        notice = re.search(
-            r"(?P<label>\b[a-z]\)|\b\d+\.|•) (?P<action>presentare (?:per iscritto la )?denuncia (?:di|del) Sinistro|darne avviso all.Intermediario assicurativo)"
-            r"(?P<recipient>[^;:.\n]{0,130}?)\s*entro (?P<count>\d+|tre|cinque) giorni "
-            r"(?P<clock>(?:dall.evento o )?da quando ne ha avuto (?:altrimenti )?conoscenza)"
-            r"(?=;|\.| ai sensi)",
-            body,
-            re.IGNORECASE,
-        )
-        if notice and not re.search(
-            r"autorità|polizia|giudiziari", notice["recipient"], re.IGNORECASE
-        ):
-            count = {"tre": "3", "cinque": "5"}.get(
-                notice["count"].lower(), notice["count"]
-            )
-            clock = (
-                "event_or_knowledge"
-                if notice["clock"].lower().startswith("dall")
-                else "knowledge"
-            )
-            yield propose(
-                ev,
-                "notification_deadline",
-                "initial insurer notice",
-                notice[0],
-                count,
-                numeric_context=("days", clock),
-                subclause=notice["label"].rstrip(".)"),
-            )
+    yield from deadlines.extract(ev, section, propose)
+    yield from interruption.extract(ev, propose)
     for group, statement in group_rule(body):
         yield propose(
             ev,
@@ -468,7 +440,9 @@ def extract_facts(evidence: list[Evidence]):
                 applicability=applicability,
                 review_status=review,
                 applicable_conditions=tuple(dict.fromkeys(conditions)),
-                schedule_parameters=parameters,
+                schedule_parameters=tuple(
+                    dict.fromkeys((*fact.schedule_parameters, *parameters))
+                ),
                 dependencies=("policy_schedule",)
                 if schedule_needed
                 else fact.dependencies,

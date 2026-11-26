@@ -111,7 +111,41 @@ FactType = Literal[
     "coverage_limit",
     "guarantee_activation",
     "notification_deadline",
+    "deadline_extension",
+    "business_interruption_trigger",
+    "coverage_dependency",
+    "indemnity_basis",
+    "waiting_period",
+    "indemnity_period",
+    "coverage_duration",
+    "payment_qualification",
+    "indemnity_formula",
 ]
+
+
+@dataclass(frozen=True)
+class InterruptionTerms:
+    referenced_section: str | None = None
+    purchase_requirement: str | None = None
+    measurement_basis: str | None = None
+    formula: str | None = None
+    parameters: tuple[str, ...] = ()
+    formula_expressions: tuple[str, ...] = ()
+    period_quantity: int | None = None
+    period_unit: str | None = None
+    limits: tuple[str, ...] = ()
+    qualifications: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeadlineTerms:
+    quantity: int | None
+    unit: str
+    day_type: str
+    triggers: tuple[str, ...]
+    recipients: tuple[str, ...]
+    conditions: str
+    targets: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -145,6 +179,8 @@ class ContractFact:
     semantic_verification: Literal["not_checked"] = "not_checked"
     numeric_context: tuple[str, ...] = ()
     subclause: str | None = None
+    interruption: InterruptionTerms | None = None
+    deadline: DeadlineTerms | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +241,7 @@ class ProvisionRelationship:
     activation_evidence_ids: tuple[str, ...]
     evidence_ids: tuple[str, ...]
     target_span: tuple[int, int] | None = None
+    target_section: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +258,8 @@ class ComparisonSide:
     activation_evidence: tuple[str, ...]
     schedule_parameters: tuple[str, ...]
     numeric_contexts: tuple[tuple[str, ...], ...]
+    qualification_fact_ids: tuple[str, ...] = ()
+    condition_evidence: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
