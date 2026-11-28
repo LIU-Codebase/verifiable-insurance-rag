@@ -1,0 +1,201 @@
+{
+  "Compare the basic fire/property-damage coverage approach in Zurich Impresa and Allianz Impresa Sicura. Does the label “All Risks” mean every event is insured?": [
+    {
+      "label": "Property grant",
+      "section": "fire",
+      "comparison": "coverage_basis",
+      "guarantee": "section grant"
+    },
+    {
+      "label": "Exclusions qualifying the property grant",
+      "section": "fire",
+      "comparison": "coverage_basis",
+      "guarantee": "section grant",
+      "qualification": "exclusion_evidence"
+    }
+  ],
+  "Compare what triggers business-interruption protection and how the indemnity is defined under Zurich Impresa and Allianz Impresa Sicura.": [
+    {
+      "label": "Underlying loss trigger",
+      "section": "business interruption",
+      "comparison": "interruption_trigger",
+      "guarantee": "insured interruption"
+    },
+    {
+      "label": "Indemnity measurement",
+      "section": "business interruption",
+      "comparison": "indemnity_basis",
+      "guarantee": "insured interruption"
+    }
+  ],
+  "For insured fire losses and business-interruption losses, compare the notification deadlines stated by Zurich and Allianz. Are the deadlines identical across sections?": [
+    {
+      "label": "Fire claims notice",
+      "section": "fire",
+      "comparison": "notification_deadline",
+      "guarantee": "claims notice"
+    },
+    {
+      "label": "Interruption claims notice",
+      "section": "business interruption",
+      "comparison": "notification_deadline",
+      "guarantee": "claims notice"
+    }
+  ],
+  "A customer misses a premium instalment after paying the first one. Compare when Zurich and Allianz suspend coverage. Would each remain active 20 full days after the missed due date, assuming no payment was made?": [
+    {
+      "label": "Subsequent instalment suspension and day-count scenario",
+      "section": "",
+      "cue": "(?:rate|premi) (?:successiv|scadut)|mancato pagamento del premio",
+      "gaps": [
+        "complex conditional reasoning",
+        "numerical calculation needed"
+      ],
+      "fact_types": []
+    }
+  ],
+  "Suppose the quoted annual base premium is €1,200 before any instalment surcharge. What total annual premium would Allianz quote for semiannual, four-monthly, and quarterly payments? What can be concluded about Zurich from its supplied terms?": [
+    {
+      "label": "Instalment loadings by frequency",
+      "section": "",
+      "cue": "frazionamento del premio|premio frazionato|quadrimestral",
+      "gaps": [
+        "numerical calculation needed"
+      ],
+      "fact_types": []
+    },
+    {
+      "label": "Annual totals for the supplied base premium",
+      "section": "",
+      "cue": "maggiorazione.{0,60}(?:premio|frazionamento)",
+      "gaps": [
+        "numerical calculation needed"
+      ],
+      "fact_types": []
+    }
+  ],
+  "Does ordinary business third-party liability (RCT) extend to an accident in the USA or Canada during a business fair or trade-negotiation trip under Zurich and Allianz? Distinguish this from the normal territorial rule.": [
+    {
+      "label": "Ordinary liability territory",
+      "section": "RCT",
+      "cue": "territorial",
+      "gaps": [
+        "complex conditional reasoning"
+      ],
+      "fact_types": []
+    },
+    {
+      "label": "Business fair or negotiation exception",
+      "section": "RCT",
+      "cue": "fiere|trattative|manifestazioni fieristiche",
+      "gaps": [
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": []
+    }
+  ],
+  "How do Zurich and Allianz treat products delivered to the USA, Canada, and Mexico under product liability? Can the user assume direct exports there are covered without a policy schedule?": [
+    {
+      "label": "Countries and direct export treatment",
+      "section": "RCP",
+      "cue": "esportazione diretta|(?:usa|u\\.s\\.a\\.).{0,30}canada",
+      "gaps": [
+        "complex conditional reasoning"
+      ],
+      "fact_types": [
+        "exception",
+        "exclusion"
+      ],
+      "subject_cue": "prodotti (?:venduti|distribuiti|consegnati)"
+    },
+    {
+      "label": "Schedule activation of export extension",
+      "section": "RCP",
+      "cue": "esportazione diretta|prodotti consegnati in USA",
+      "gaps": [
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": [
+        "guarantee_activation"
+      ],
+      "subject_cue": "prodotti (?:venduti|distribuiti|consegnati)"
+    }
+  ],
+  "A company asks whether earthquake and flood losses are automatically covered by the two business-property products. Only the general sets are available, not the personalised policy schedules. How should each insurer be described?": [
+    {
+      "label": "Earthquake inclusion and activation",
+      "section": "fire",
+      "cue": "terremoto|sisma",
+      "gaps": [
+        "missing terminology",
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": [
+        "guarantee_activation",
+        "exclusion"
+      ]
+    },
+    {
+      "label": "Flood inclusion and activation",
+      "section": "fire",
+      "cue": "alluvion|inondaz",
+      "gaps": [
+        "missing terminology",
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": [
+        "guarantee_activation",
+        "exclusion"
+      ]
+    }
+  ],
+  "Compare theft of machinery or contents placed outdoors. Is outdoor theft always excluded under Zurich, and is it automatically insured under Allianz?": [
+    {
+      "label": "Outdoor machinery exception",
+      "section": "theft",
+      "cue": "all.aperto",
+      "gaps": [
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": [
+        "insured_event",
+        "exception"
+      ]
+    },
+    {
+      "label": "Outdoor property exclusion or optional grant",
+      "section": "theft",
+      "cue": "all.aperto",
+      "gaps": [
+        "unresolved exclusions or exceptions"
+      ],
+      "fact_types": [
+        "guarantee_activation",
+        "exclusion"
+      ]
+    }
+  ],
+  "A customer loses digital files after a cyber incident. Compare Zurich and Allianz: does either general property section automatically reimburse the commercial value of the lost data? Does Allianz data-recovery assistance change the property exclusion?": [
+    {
+      "label": "Commercial data value under property wording",
+      "section": "fire",
+      "cue": "(?:valore commerciale|danni cyber e dei dati|perdita di dati)",
+      "gaps": [
+        "complex conditional reasoning"
+      ],
+      "fact_types": [
+        "exclusion"
+      ]
+    },
+    {
+      "label": "Data recovery assistance and its scope",
+      "section": "",
+      "cue": "recupero (?:dei )?dati",
+      "gaps": [
+        "query decomposition failure",
+        "semantic verification needed"
+      ],
+      "fact_types": []
+    }
+  ]
+}

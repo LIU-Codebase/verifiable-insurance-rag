@@ -3,6 +3,7 @@
   "documents": [
     {
       "doc_id": "zurich_impresa_cga",
+      "aliases": ["zurich_impresa_2023"],
       "insurer": "Zurich Insurance plc",
       "product": "Zurich Impresa",
       "edition": "03/2023",

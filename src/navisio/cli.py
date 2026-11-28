@@ -195,6 +195,18 @@ def main(argv=None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("validate")
+    batch = commands.add_parser("batch")
+    batch.add_argument(
+        "--questions", type=Path, default=Path("eval/dev/questions_only.csv")
+    )
+    batch.add_argument(
+        "--intents",
+        type=Path,
+        help="Evaluation-only requested facets (default: coverage_intents.json beside the CSV, if present)",
+    )
+    batch.add_argument("--out", type=Path, default=Path("outputs/phase2c"))
+    batch.add_argument("--top-k", type=int, default=14)
+    batch.add_argument("--expansion-depth", type=int, default=2)
     for name in ("retrieve", "compare"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--question", required=True)
@@ -225,6 +237,24 @@ def main(argv=None) -> int:
                 end="",
             )
             return 0
+        if args.command == "batch":
+            from .batch import run_batch
+
+            sibling = args.questions.with_name("coverage_intents.json")
+            intents = args.intents or (sibling if sibling.exists() else None)
+            rows = run_batch(
+                corpus,
+                args.questions,
+                args.out,
+                args.top_k,
+                args.expansion_depth,
+                intents,
+            )
+            errors = sum(row["execution"] == "error" for row in rows)
+            print(
+                f"{len(rows)} questions · {errors} errors · {args.out / 'benchmark_summary.md'}"
+            )
+            return int(bool(errors))
         result = Engine(corpus, expansion_depth=args.expansion_depth).compare(
             args.question, args.documents, args.top_k
         )

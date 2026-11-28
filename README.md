@@ -1,6 +1,6 @@
 # Navisio comparison engine
 
-Phase 2B.3 retrieves contractual passages, extracts evidence-bound facts and compares matching product terms from two or more registered insurance documents. It runs locally on Python 3.11+ using the standard library at runtime.
+The engine retrieves contractual passages, extracts evidence-bound facts and compares matching product terms from two or more registered insurance documents. It runs locally on Python 3.11+ using the standard library at runtime.
 
 ## Run the Zurich and Allianz example
 
@@ -22,7 +22,22 @@ python3 -m venv .venv
   --top-k 14 --expansion-depth 2 --out outputs/phase2b3/BIZ-DEV-01
 ```
 
-BIZ-DEV-01 uses the Zurich policy alias `zurich_impresa_2023`. The command selects the corresponding 03/2023 edition using its manifest ID `zurich_impresa_cga`. Aliases are resolved manually for this example. The engine only accepts registry IDs.
+BIZ-DEV-01 uses the Zurich policy alias `zurich_impresa_2023`. The command selects the corresponding 03/2023 edition using its manifest ID `zurich_impresa_cga`. The batch command resolves CSV aliases through the manifest. The single-question commands accept canonical registry IDs.
+
+## Run the Phase 2C development benchmark
+
+```bash
+.venv/bin/navisio-compare batch --questions eval/dev/questions_only.csv \
+  --top-k 14 --expansion-depth 2 --out outputs/phase2c
+```
+
+The command reads the questions in CSV order and uses the same engine and exporters as `compare`. Each question folder contains the five comparison artifacts plus `assessment.json`. The latter identifies the requested facets, matching comparisons, candidate facts, candidate passages, missing capabilities and review status. Read the [summary table](outputs/phase2c/benchmark_summary.md) or import the [summary CSV](outputs/phase2c/benchmark_summary.csv).
+
+The evaluation-only [intent rubric](eval/dev/coverage_intents.json) describes what each question asks. It contains section and concept names, lexical cues and diagnostic categories. It contains no expected contractual values or comparison outcomes. Only the evaluator reads it. A conclusive, two-sided comparison must match the requested section, guarantee and concept for each facet to count as supported. The all-risks question additionally requires exclusion references. A matching established fact can count as partial support. Retrieved wording alone can identify an extraction gap. Cue-based gap diagnoses require review and apply to the retrieved passages only.
+
+The runner looks for `coverage_intents.json` beside the CSV. Use `--intents PATH` to choose another rubric. A new or rephrased question without an exact intent entry runs normally and receives `requires_review`. Update the facet mappings when adding new comparison types. Functional coverage measures the current output on development examples. Independent semantic entailment and generalization to other editions remain unevaluated.
+
+A row error produces an error record and processing continues. Exit code 1 signals row errors after summary generation. Invalid shared inputs such as an unreadable CSV produce a CLI error. The CSV records per-question elapsed seconds including first-use indexing and export. Batch result ledgers use an empty timings object for reproducible serialization. Registry loading and final summary generation fall outside those per-question timings.
 
 ## Integration
 

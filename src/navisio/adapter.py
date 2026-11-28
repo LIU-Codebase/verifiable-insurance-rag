@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .models import Chunk, Document, Segment
@@ -18,6 +18,7 @@ class Corpus:
     documents: dict[str, Document]
     revision: str
     warnings: list[str]
+    aliases: dict[str, str] = field(default_factory=dict)
 
 
 def records(value: object, where: str) -> Iterator[tuple[dict, str]]:
@@ -100,13 +101,21 @@ def load_registry(path: Path) -> Corpus:
     if not isinstance(registry, dict) or registry.get("registry_version") != "1.0":
         raise DataError(f"{path}: expected registry_version 1.0")
     documents = {}
+    aliases = {}
     for entry, where in records(registry.get("documents"), str(path)):
         doc_id, insurer, product, edition = (
             string(entry, key, where)
             for key in ("doc_id", "insurer", "product", "edition")
         )
-        if doc_id in documents:
-            raise DataError(f"{where}: duplicate document {doc_id}")
+        names = entry.get("aliases", [])
+        if not isinstance(names, list) or any(
+            not isinstance(x, str) or not x.strip() for x in names
+        ):
+            raise DataError(f"{where}: invalid document aliases")
+        for name in (doc_id, *names):
+            if name in aliases:
+                raise DataError(f"{where}: duplicate document ID or alias {name}")
+            aliases[name] = doc_id
         doc = Document(doc_id, insurer, product, edition, {}, {})
         documents[doc_id] = doc
         for kind in ("segments", "chunks"):
@@ -177,4 +186,4 @@ def load_registry(path: Path) -> Corpus:
             checked.update(chain)
     if not documents:
         raise DataError(f"{path}: no documents")
-    return Corpus(documents, digest.hexdigest(), warnings)
+    return Corpus(documents, digest.hexdigest(), warnings, aliases)
