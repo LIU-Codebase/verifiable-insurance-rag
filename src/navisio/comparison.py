@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 from itertools import combinations
 
+from . import premium
 from .contract import REFERENCE, normalized
 from .facts import title, validate_fact
 from .models import (
@@ -308,6 +309,25 @@ def decide(concept, rows, sides):
         return (
             "same" if a == b else "different"
         ), f"The nominal limits are EUR {a} and EUR {b} on matching documented terms."
+    if concept == "instalment_option":
+        return (
+            "not_comparable",
+            "The payment options are recorded at the level of detail supplied by each passage.",
+        )
+    if concept == "premium_suspension":
+        if any(
+            section_key(f.insurance_section) in terminology()["sections"]
+            for rr in rows
+            for f, _ in rr
+        ):
+            return (
+                "not_comparable",
+                "Section-specific suspension wording needs a scope review.",
+            )
+        return ("same" if a == b else "different"), (
+            f"The stated base suspension clocks are {a} and {b}, respectively. "
+            "Instalment frequency, extensions and actual payment circumstances can qualify these terms."
+        )
     if concept == "notification_deadline":
         clocks = [r[0][0].deadline for r in rows]
         left, right = clocks
@@ -430,6 +450,14 @@ def comparison_qualifiers(concept, side, base, facts, ledger):
     for fact in facts:
         if (fact.doc_id, fact.edition) != (side.doc_id, side.edition):
             continue
+        if concept == "premium_suspension":
+            if fact.fact_type == "premium_extension" and any(
+                f.insurance_section == fact.insurance_section
+                and f.article in {m[1] for m in REFERENCE.finditer(fact.wording)}
+                for f in base
+            ):
+                yield fact
+            continue
         if concept == "notification_deadline":
             if (
                 fact.fact_type == "deadline_extension"
@@ -490,7 +518,18 @@ def compare_products(
         validate_fact(f, ledger)
     rels = relationships(facts, ledger)
     indexed = {}
+    payment_tasks = premium.TASKS.intersection(query.investigations)
+    payment_types = []
+    if "premium_suspension" in payment_tasks:
+        payment_types.extend(("premium_suspension", "premium_extension"))
+    if "instalment_pricing" in payment_tasks:
+        payment_types.extend(("instalment_option", "instalment_loading"))
     for f in facts:
+        if payment_tasks:
+            if f.fact_type in payment_types:
+                key = ("premium payment", f.fact_type, f.concept, f.doc_id, f.edition)
+                indexed.setdefault(key, []).append((f, f.normalized_value))
+            continue
         keyed = keys_for(f)
         if keyed:
             (concept, guarantee), value = keyed
@@ -515,7 +554,7 @@ def compare_products(
                 ),
                 [],
             ).append((f, value))
-    sections = list(query.sections)
+    sections = ["premium payment"] if payment_tasks else list(query.sections)
     if "fire" in sections and "property damage" in sections:
         sections.remove("property damage")
     sections = sections or sorted({k[0] for k in indexed}) or ["unspecified"]
@@ -580,7 +619,16 @@ def compare_products(
                     [key for key in eligible if key[0] == attr]
                     or [(attr, "unspecified")]
                 )
-            if not targets:
+            if payment_tasks:
+                targets = [
+                    key
+                    for kind in payment_types
+                    for key in (
+                        [k for k in eligible if k[0] == kind]
+                        or [(kind, "payment terms")]
+                    )
+                ]
+            elif not targets:
                 targets = eligible
             for concept, guarantee in targets or [
                 ("requested_attribute", "unspecified")
@@ -594,6 +642,17 @@ def compare_products(
                     for d, r in zip((left, right), pair, strict=True)
                 )
                 outcome, why = decide(concept, pair, sides)
+                if payment_tasks and outcome in {
+                    "insufficient_evidence",
+                    "not_comparable",
+                }:
+                    inputs = " ".join(
+                        f"{s.product}: {', '.join(s.values)}."
+                        if s.values
+                        else f"{s.product}: no matching term established in the retrieved passages."
+                        for s in sides
+                    )
+                    why += " " + inputs
                 gaps = (
                     [why]
                     if outcome in {"insufficient_evidence", "not_comparable"}
@@ -610,6 +669,15 @@ def compare_products(
                         comparison_qualifiers(concept, side, base, facts, ledger)
                     )
                     for f in extra:
+                        if f.fact_type == "premium_extension":
+                            condition = (
+                                "express recall in the policy schedule is required"
+                                if f.activation_conditions
+                                else "applicability requires review"
+                            )
+                            gaps.append(
+                                f"{side.product}: {f.normalized_value}; {condition}."
+                            )
                         if f.fact_type == "deadline_extension":
                             wording = (
                                 "The extension doubles this base period"

@@ -1,0 +1,4 @@
+[
+ {"id":"kiln","question":"Which cooling losses draw on the guild purse, and how much does this member retain?","clauses":[["Kiln roll > Amber","K","A cooling crack draws on the purse only for a vessel entered before firing. The maker retains the sum alongside their seal on the private roll."],["Kiln roll > Glaze","G","The glaze allowance concerns pigment purchases alone."]]},
+ {"id":"relay","question":"When can a substitute rider claim overnight board?","clauses":[["Relay charter > Reserve","V","A reserve rider may charge one night's board after the ferry closes, provided the dispatcher called the reserve before departure."],["Relay charter > Teams","T","Stable fees apply to team animals and cannot be charged as rider board."]]}
+]

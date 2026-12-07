@@ -90,13 +90,20 @@ def summarize(rows, out, corpus, k, depth, outcomes):
 
 
 def run_batch(
-    corpus, questions: Path, out: Path, k: int, depth: int, intents_path=None
+    corpus,
+    questions: Path,
+    out: Path,
+    k: int,
+    depth: int,
+    intents_path=None,
+    *,
+    retriever=None,
 ):
     records = read_questions(questions)
     if not records:
         raise ValueError("Empty questions CSV")
     rubric = json.loads(intents_path.read_text(encoding="utf8")) if intents_path else {}
-    engine = Engine(corpus, expansion_depth=depth)
+    engine = Engine(corpus, retriever=retriever, expansion_depth=depth)
     out.mkdir(parents=True, exist_ok=True)
     ids = Counter(row["question_id"] for row in records)
     outcomes = Counter()

@@ -4,10 +4,10 @@ import re
 from collections import defaultdict
 from dataclasses import replace
 
-from . import deadlines, interruption
+from . import deadlines, interruption, premium
 from .models import Chunk, Document, Hit, Query
 from .qualification import labels
-from .retrieval import LexicalRetriever, terminology, words
+from .retrieval import LexicalRetriever, Retriever, section_scopes, words
 from .subclauses import SUFFIX, anchors, group_rule
 
 NUMBER = r"\d+(?:\.\d+)*"
@@ -70,12 +70,7 @@ class Structure:
                 self.roles[cid] += ("optional_guarantee",)
             section = root(chunk)
             if section not in self.scopes:
-                heading = " " + normalized(section) + " "
-                self.scopes[section] = {
-                    name
-                    for name, aliases in terminology()["sections"].items()
-                    if any(" " + normalized(a) + " " in heading for a in aliases)
-                }
+                self.scopes[section] = section_scopes(section)
             # Include descendant chunks for structural articles with empty body.
             while sid is not None:
                 seg = doc.segments[sid]
@@ -160,14 +155,16 @@ class Structure:
 
 
 class ContractRetriever:
-    def __init__(self, expansion_depth: int = 1):
+    def __init__(self, expansion_depth: int = 1, *, ranker: Retriever | None = None):
         if not 0 <= expansion_depth <= 8:
             raise ValueError("expansion-depth must be between 0 and 8")
         self.depth = expansion_depth
-        self.lexical = LexicalRetriever()
+        self.lexical = ranker if ranker is not None else LexicalRetriever()
         self.indices = {}
 
     def query_notes(self, doc: Document, query: Query):
+        if error := getattr(self.lexical, "error", ""):
+            yield error
         for number in dict.fromkeys(references(query.question)):
             target, reason = self.indices[doc].resolve(number)
             if target is None:
@@ -178,6 +175,9 @@ class ContractRetriever:
             self.indices[doc] = Structure(doc)
         index = self.indices[doc]
         ranked = self.lexical.search(doc, query, len(doc.chunks))
+        reasons = {
+            h.chunk.chunk_id: h.reason for h in ranked if h.reason != "Lexical match"
+        }
         scores = {hit.chunk.chunk_id: hit.score for hit in ranked}
         pool = [hit.chunk for hit in ranked]
         scoped = [c for c in pool if set(query.sections) & index.scopes[root(c)]]
@@ -191,6 +191,8 @@ class ContractRetriever:
         def add(chunk, reason, depth=0):
             cid = chunk.chunk_id
             if cid not in chosen and len(chosen) < k:
+                if cid in reasons:
+                    reason += f" ({reasons[cid]})"
                 chosen[cid] = Hit(chunk, scores.get(cid, 0.0), reason)
                 used.add(chunk.logical_segment_id)
                 depths[cid] = depth
@@ -203,6 +205,14 @@ class ContractRetriever:
         if requested and not chosen:
             return []
 
+        premium_tasks = premium.TASKS.intersection(query.investigations)
+        if premium_tasks:
+            for chunk, reason in premium.candidates(doc, index, premium_tasks, scores):
+                add(chunk, reason)
+                if len(chosen) >= k:
+                    break
+            # Keep expansions from the governing provisions within the normal budget.
+            pool = []
         if "notification_requirement" in query.investigations:
             for scope in query.sections:
                 for c in pool:
@@ -283,7 +293,12 @@ class ContractRetriever:
             if len(chosen) >= k:
                 break
         if not chosen and pool:
-            add(pool[0], "Highest lexical match in selected scope")
+            add(
+                pool[0],
+                "Highest fused match in selected scope"
+                if reasons
+                else "Highest lexical match in selected scope",
+            )
 
         def expand():
             # Iterative breadth-first traversal; existing passages can be linked
@@ -339,7 +354,12 @@ class ContractRetriever:
             if len(chosen) >= k:
                 break
             if chunk.logical_segment_id not in used:
-                add(chunk, "Additional lexical match in selected scope")
+                add(
+                    chunk,
+                    "Additional fused match in selected scope"
+                    if reasons
+                    else "Additional lexical match in selected scope",
+                )
                 expand()
         # Connect complementary headings as contextual candidates only.
         if chosen:

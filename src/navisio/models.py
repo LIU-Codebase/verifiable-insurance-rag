@@ -120,7 +120,25 @@ FactType = Literal[
     "coverage_duration",
     "payment_qualification",
     "indemnity_formula",
+    "premium_suspension",
+    "premium_extension",
+    "premium_due_dates",
+    "instalment_option",
+    "instalment_loading",
 ]
+
+
+@dataclass(frozen=True)
+class PremiumTerms:
+    suspension_days: int | None = None
+    suspension_hour: int | None = None
+    start_event: str | None = None
+    resumption_wording: str | None = None
+    scope_wording: str | None = None
+    replaced_days: int | None = None
+    extended_days: int | None = None
+    frequency: str | None = None
+    loading_percent: str | None = None
 
 
 @dataclass(frozen=True)
@@ -181,6 +199,7 @@ class ContractFact:
     subclause: str | None = None
     interruption: InterruptionTerms | None = None
     deadline: DeadlineTerms | None = None
+    premium: PremiumTerms | None = None
 
 
 @dataclass(frozen=True)

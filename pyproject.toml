@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 description = "Offline comparison and evidence retrieval for segmented policy documents"
 
 [project.optional-dependencies]
+semantic = ["onnxruntime>=1.18,<2", "tokenizers>=0.19,<1", "numpy>=1.26,<3"]
 test = ["pytest>=8,<10"]
 
 [project.scripts]

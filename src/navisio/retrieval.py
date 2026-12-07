@@ -156,6 +156,16 @@ def understand(question: str, documents: list[Document]) -> Query:
     )
 
 
+@cache
+def section_scopes(heading: str) -> frozenset[str]:
+    phrase = " " + " ".join(words(heading)) + " "
+    return frozenset(
+        name
+        for name, aliases in terminology()["sections"].items()
+        if any(" " + " ".join(words(alias)) + " " in phrase for alias in aliases)
+    )
+
+
 class Retriever(Protocol):
     def search(self, doc: Document, query: Query, k: int) -> list[Hit]: ...
 
@@ -175,12 +185,7 @@ class LexicalRetriever:
                 body = features(chunk.text)
                 lengths[cid] = max(1, sum(body.values()))
                 heading = set(features(chunk.heading_path))
-                root = " " + " ".join(words(chunk.heading_path.split(">")[0])) + " "
-                sections[cid] = {
-                    name
-                    for name, aliases in terminology()["sections"].items()
-                    if any(" " + " ".join(words(a)) + " " in root for a in aliases)
-                }
+                sections[cid] = section_scopes(chunk.heading_path.partition(">")[0])
                 for term in body.keys() | heading:
                     postings[term].append((cid, body[term], term in heading))
             self._indices[doc] = (

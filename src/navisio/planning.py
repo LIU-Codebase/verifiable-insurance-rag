@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 from typing import Protocol
 
@@ -13,6 +14,33 @@ class DeterministicPlanner:
     def plan(self, question: str, documents: list[Document]) -> Query:
         query = understand(question, documents)
         topics = set(query.topics)
+        # Combine a payment subject with its intent, including unseen paraphrases.
+        wording = question.casefold()
+        payment = re.search(
+            r"\b(?:premi(?:um|ums|o|i)|instal{1,2}ments?|rat[ae]|pagament[oi])\b",
+            wording,
+        )
+        if payment and re.search(
+            r"\bmiss(?:ed|es)?\b|overdue|unpaid|\blate\b|non[- ]?payment|suspend|suspension|lapse|grace|mora\b|sospes|mancato|non pag",
+            wording,
+        ):
+            topics.add("premium_suspension")
+        if payment and re.search(
+            r"surcharge|loading|quarterly|semiannual|monthly|frequency|splitt?|maggiorazion|frazion|trimestral|semestral",
+            wording,
+        ):
+            topics.add("instalment_pricing")
+        premium_tasks = tuple(
+            t for t in ("premium_suspension", "instalment_pricing") if t in topics
+        )
+        if not premium_tasks and "premium" in topics:
+            premium_tasks = ("instalment_pricing",)
+        if premium_tasks:
+            return replace(
+                query,
+                topics=tuple(dict.fromkeys((*query.topics, *premium_tasks))),
+                investigations=premium_tasks,
+            )
         tasks = []
         mapping = {
             "notification": "notification_requirement",

@@ -134,6 +134,30 @@
       "indemnity period",
       "period of indemnity",
       "periodo di indennizzo"
+    ],
+    "premium_suspension": [
+      "suspend coverage",
+      "missed payment",
+      "missed due date",
+      "unpaid premium",
+      "late premium",
+      "premium suspension",
+      "grace period",
+      "mancato pagamento",
+      "sospensione per mancato pagamento"
+    ],
+    "instalment_pricing": [
+      "instalment surcharge",
+      "installment surcharge",
+      "annual premium",
+      "base premium",
+      "quarterly payments",
+      "payment frequency",
+      "pay in instalments",
+      "pay in installments",
+      "premio frazionato",
+      "frazionamento",
+      "maggiorazione del premio"
     ]
   }
 }

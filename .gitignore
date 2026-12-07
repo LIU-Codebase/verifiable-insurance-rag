@@ -19,3 +19,7 @@ cookies*
 credentials*.json
 *.pem
 *.key
+
+/experiments/colab/checkpoint_b_input.zip
+/checkpoint_b_results.json
+/experiments/colab/ollama_pilot.pyz

@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import replace
 
-from . import deadlines, interruption
+from . import deadlines, interruption, premium
 from .adapter import DataError
 from .contract import REFERENCE, references
 from .models import ContractFact, Evidence, FactType, PotentialConflict
@@ -124,6 +124,15 @@ def validate_fact(fact: ContractFact, ledger: dict[str, Evidence]) -> None:
             and candidate.normalized_value == fact.normalized_value
             and candidate.review_status == "established"
             and candidate.interruption == fact.interruption
+            and candidate.premium == fact.premium
+            and (
+                fact.fact_type != "premium_extension"
+                or (
+                    candidate.activation_conditions == fact.activation_conditions
+                    and candidate.applicability == fact.applicability
+                    and candidate.customer_applicability == fact.customer_applicability
+                )
+            )
             and candidate.deadline == fact.deadline
             and candidate.numeric_context == fact.numeric_context
             and candidate.subclause == fact.subclause
@@ -246,6 +255,7 @@ def passage_facts(ev: Evidence, section: list[Evidence]):
             applicability="contractual_condition",
             customer_applicability="unknown",
         )
+    yield from premium.extract(ev, section, propose)
     yield from deadlines.extract(ev, section, propose)
     yield from interruption.extract(ev, propose)
     for group, statement in group_rule(body):

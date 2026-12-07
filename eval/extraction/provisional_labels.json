@@ -1,0 +1,6 @@
+{
+ "harbour":{"targets":[{"article":"H","anchor":"towboat invoice","qualifiers":["700 crowns for each stranding","inside the harbour wall","countersigned blue stamp"]}],"abstain":"requires_customer_information"},
+ "glasshouse":{"targets":[{"article":"I","anchor":"Cold damage","qualifiers":["cuttings moved into the refuge before dusk"]},{"article":"L","anchor":"shelter hire","qualifiers":["qualifying frost incident","first two nights only"]}],"abstain":null},
+ "archive":{"targets":[{"article":"R","anchor":"quota a carico del socio","qualifiers":["ciascuna cassa","foglio personale"]}],"abstain":"requires_customer_information"},
+ "observatory":{"targets":[{"article":"F","anchor":"Borrowed lenses","qualifiers":["island district only"]},{"article":"F","anchor":"Report disappearance","qualifiers":["second sunrise after discovery"]}],"abstain":null}
+}

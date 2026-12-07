@@ -2,6 +2,7 @@
 
 import re
 
+from . import premium
 from .models import Chunk, Qualification
 
 # More specific heading functions precede the wider coverage vocabulary.
@@ -19,6 +20,7 @@ PATTERNS = {
     "indemnity_formula": r"calcolo dell.indennizzo|determinazione del danno",
 }
 RULES = {key: re.compile(value, re.IGNORECASE) for key, value in PATTERNS.items()}
+RULES.update(premium_suspension=premium.UNPAID, instalment_pricing=premium.PAYMENT)
 QUALIFIERS = {
     "activation_language": RULES["optional_guarantee"],
     "schedule_reference": re.compile(

@@ -31,9 +31,10 @@ def markdown(result: ComparisonResult) -> str:
         )
     lines.extend(["", "## Contractual comparison", ""])
     for row in result.comparisons:
+        subject = f" · {row.guarantee}" if row.section == "premium payment" else ""
         lines.extend(
             [
-                f"**{row.section} · {row.concept} · {row.outcome}**",
+                f"**{row.section} · {row.concept}{subject} · {row.outcome}**",
                 "",
                 row.explanation,
                 "",
@@ -64,7 +65,7 @@ def markdown(result: ComparisonResult) -> str:
                         "  - Schedule parameters: "
                         + ", ".join(side.schedule_parameters)
                     )
-        lines.extend(f"- {gap}" for gap in row.unresolved)
+        lines.extend(f"- {gap}" for gap in row.unresolved if gap != row.explanation)
         lines.append("")
     if result.relationships:
         lines.extend(["### Qualifications in the selected passages", ""])
@@ -96,6 +97,22 @@ def markdown(result: ComparisonResult) -> str:
                     f"Article {fact.article or 'unnumbered'}, chunk pages {', '.join(map(str, fact.pages))}. "
                     f"`{fact.fact_id}`"
                 )
+                if fact.fact_type in {
+                    "premium_suspension",
+                    "premium_extension",
+                    "premium_due_dates",
+                    "instalment_option",
+                    "instalment_loading",
+                }:
+                    lines.append(f"  - {fact.concept} · {fact.wording}")
+                    lines.extend(f"  - {scope}" for scope in fact.numeric_context)
+                    for key in fact.activation_conditions:
+                        source = next(
+                            e for e in result.evidence if e.evidence_id == key
+                        )
+                        lines.append(
+                            f"  - Activation wording · {source.quote} (`{key}`)"
+                        )
                 if fact.interruption:
                     t = fact.interruption
                     for label, value in (
@@ -180,6 +197,10 @@ def export(result: ComparisonResult, folder: Path):
             }
         ),
     }
+    write_exports(folder, files)
+
+
+def write_exports(folder, files):
     folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=folder) as stage:
         for name, content in files.items():
@@ -194,6 +215,9 @@ def main(argv=None) -> int:
         "--registry", type=Path, default=Path("data/document_registry.json")
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    from . import replay_cli
+
+    replay_cli.add_commands(commands)
     commands.add_parser("validate")
     batch = commands.add_parser("batch")
     batch.add_argument(
@@ -207,18 +231,46 @@ def main(argv=None) -> int:
     batch.add_argument("--out", type=Path, default=Path("outputs/phase2c"))
     batch.add_argument("--top-k", type=int, default=14)
     batch.add_argument("--expansion-depth", type=int, default=2)
-    for name in ("retrieve", "compare"):
+    retrieval_commands = [batch]
+    for name in ("retrieve", "compare", "analyze"):
         cmd = commands.add_parser(name)
+        retrieval_commands.append(cmd)
         cmd.add_argument("--question", required=True)
         cmd.add_argument("--documents", nargs="+", required=True)
         cmd.add_argument("--expansion-depth", type=int, default=1)
         cmd.add_argument("--top-k", type=int, default=3)
-        if name == "compare":
+        if name in {"compare", "analyze"}:
             cmd.add_argument("--out", type=Path, required=True)
+        if name == "analyze":
+            cmd.add_argument(
+                "--extraction",
+                choices=["deterministic", "assisted"],
+                default="deterministic",
+            )
+            cmd.add_argument(
+                "--verification", choices=["rules", "ollama"], default="rules"
+            )
+            cmd.add_argument("--backend", choices=["ollama"], default="ollama")
+            replay_cli.model_arguments(cmd)
+    for cmd in retrieval_commands:
+        cmd.add_argument(
+            "--embedding-model",
+            type=Path,
+            help="Local multilingual ONNX encoder directory",
+        )
+        cmd.add_argument("--semantic-weight", type=float, default=1.0)
+        cmd.add_argument("--semantic-candidates", type=int, default=64)
+        cmd.add_argument(
+            "--diversify",
+            action="store_true",
+            help="Prefer distinct logical segments after fusion",
+        )
     args = parser.parse_args(argv)
     try:
         started = perf_counter()
         corpus = load_registry(args.registry)
+        if args.command in {"freeze", "extract"}:
+            return replay_cli.execute(args, corpus)
         if args.command == "validate":
             print(
                 encoded(
@@ -237,6 +289,24 @@ def main(argv=None) -> int:
                 end="",
             )
             return 0
+        retriever = None
+        if args.embedding_model:
+            from .contract import ContractRetriever
+            from .semantic import Fusion, local_ranker
+
+            if (
+                args.command == "batch"
+                and args.out.exists()
+                and any(args.out.iterdir())
+            ):
+                raise ValueError("Choose a fresh directory for hybrid benchmark output")
+            fusion = Fusion(
+                args.semantic_weight, semantic_candidates=args.semantic_candidates
+            )
+            retriever = ContractRetriever(
+                args.expansion_depth,
+                ranker=local_ranker(args.embedding_model, fusion, args.diversify),
+            )
         if args.command == "batch":
             from .batch import run_batch
 
@@ -249,15 +319,43 @@ def main(argv=None) -> int:
                 args.top_k,
                 args.expansion_depth,
                 intents,
+                retriever=retriever,
             )
             errors = sum(row["execution"] == "error" for row in rows)
             print(
                 f"{len(rows)} questions · {errors} errors · {args.out / 'benchmark_summary.md'}"
             )
             return int(bool(errors))
-        result = Engine(corpus, expansion_depth=args.expansion_depth).compare(
-            args.question, args.documents, args.top_k
-        )
+        if args.command == "analyze":
+            from .workflow import analyze
+
+            if len(set(args.documents)) < 2:
+                raise ValueError("Select at least two distinct policy documents")
+            analyze(
+                corpus,
+                args.question,
+                args.documents,
+                args.top_k,
+                args.expansion_depth,
+                args.out,
+                args.extraction,
+                args.verification,
+                replay_cli.settings(args),
+                retriever,
+                retrieval_options={
+                    "embedding_model": str(args.embedding_model)
+                    if args.embedding_model
+                    else None,
+                    "semantic_weight": args.semantic_weight,
+                    "semantic_candidates": args.semantic_candidates,
+                    "diversify": args.diversify,
+                },
+            )
+            print(args.out / "report.md")
+            return 0
+        result = Engine(
+            corpus, retriever=retriever, expansion_depth=args.expansion_depth
+        ).compare(args.question, args.documents, args.top_k)
         result.timings["wall_seconds"] = perf_counter() - started
         if args.command == "retrieve":
             print(encoded(asdict(result)), end="")

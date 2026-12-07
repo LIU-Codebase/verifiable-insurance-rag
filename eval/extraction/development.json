@@ -1,0 +1,14 @@
+[
+  {"id":"harbour","question":"What is reimbursed for towing and what must be selected? Can we tell whether this member bought it?","clauses":[
+    ["Harbour ledger > Blue pennant","H","We meet the towboat invoice up to 700 crowns for each stranding inside the harbour wall."],
+    ["Enrolment > Elections","E","The Blue pennant benefit attaches only when the enrolment card bears a countersigned blue stamp."]]},
+  {"id":"glasshouse","question":"Which cold losses and follow-on costs qualify, and when?","clauses":[
+    ["Folio Iris > Frost","I","Cold damage to seedlings is outside the fund. The restriction lifts for cuttings moved into the refuge before dusk."],
+    ["Folio Iris > Lodging","L","After a qualifying frost incident, shelter hire is payable for the first two nights only."]]},
+  {"id":"archive","question":"Which deductible applies to a crated manuscript, and what is its monetary amount?","clauses":[
+    ["Appendice rame > Trasferimenti","R","Per ciascuna cassa di manoscritti affidata al corriere, la quota a carico del socio è quella iscritta nel foglio personale."],
+    ["Appendice ocra > Strumenti","O","Per gli strumenti musicali la trattenuta è di 40 scudi per viaggio."]]},
+  {"id":"observatory","question":"Which territory and reporting clock apply to borrowed lenses?","clauses":[
+    ["Observatory handbook > Field kit","F","Borrowed lenses travel under the promise in the island district only. Report disappearance by the second sunrise after discovery."],
+    ["Station annex > Survey poles","S","Survey poles may cross the channel under the station annex."]]}
+]

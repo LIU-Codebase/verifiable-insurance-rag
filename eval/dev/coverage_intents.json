@@ -44,34 +44,49 @@
   ],
   "A customer misses a premium instalment after paying the first one. Compare when Zurich and Allianz suspend coverage. Would each remain active 20 full days after the missed due date, assuming no payment was made?": [
     {
-      "label": "Subsequent instalment suspension and day-count scenario",
+      "label": "Base clock for unpaid subsequent instalments",
+      "section": "premium payment",
+      "comparison": "premium_suspension",
+      "guarantee": "unpaid subsequent instalment"
+    },
+    {
+      "label": "Payment status at the requested elapsed time",
       "section": "",
-      "cue": "(?:rate|premi) (?:successiv|scadut)|mancato pagamento del premio",
+      "cue": "rate di premio successive",
       "gaps": [
         "complex conditional reasoning",
         "numerical calculation needed"
       ],
-      "fact_types": []
+      "fact_types": [
+        "premium_suspension",
+        "premium_extension"
+      ],
+      "stage": "calculation"
     }
   ],
   "Suppose the quoted annual base premium is €1,200 before any instalment surcharge. What total annual premium would Allianz quote for semiannual, four-monthly, and quarterly payments? What can be concluded about Zurich from its supplied terms?": [
     {
       "label": "Instalment loadings by frequency",
       "section": "",
-      "cue": "frazionamento del premio|premio frazionato|quadrimestral",
-      "gaps": [
-        "numerical calculation needed"
-      ],
-      "fact_types": []
+      "cue": "frazionat[oi] in più rate|frazionamento.{0,100}maggiorazione",
+      "gaps": [],
+      "fact_types": [
+        "instalment_option",
+        "instalment_loading"
+      ]
     },
     {
       "label": "Annual totals for the supplied base premium",
       "section": "",
-      "cue": "maggiorazione.{0,60}(?:premio|frazionamento)",
+      "cue": "frazionato in più rate|maggiorazione del premio",
       "gaps": [
         "numerical calculation needed"
       ],
-      "fact_types": []
+      "fact_types": [
+        "instalment_loading",
+        "instalment_option"
+      ],
+      "stage": "calculation"
     }
   ],
   "Does ordinary business third-party liability (RCT) extend to an accident in the USA or Canada during a business fair or trade-negotiation trip under Zurich and Allianz? Distinguish this from the normal territorial rule.": [

@@ -112,7 +112,7 @@ def assess(result, intents):
                 local.add("retrieval failure")
             if evidence and not facts:
                 local.add("fact extraction failure")
-            if facts or not cue:
+            if (facts or not cue) and intent.get("stage") != "calculation":
                 local.add("clause alignment failure")
         gaps.update(local)
         details.append(
