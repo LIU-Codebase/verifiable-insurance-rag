@@ -1,7 +1,7 @@
 # WP3 integration: knowledge base, API and governing-provision layer
 
 Status 19 Dec 2026. The 7 Dec MVP is unchanged: for the ten development questions, `facts.json`,
-`evidence.json`, `comparisons.json` and `report.md` are byte-identical to the code on `master`.
+`evidence.json`, `comparisons.json` and `report.md` are byte-identical to the code before this integration work (commit `a190104`).
 Everything below is additive.
 
 ## 1. Knowledge-base connection (Parsing repository)
