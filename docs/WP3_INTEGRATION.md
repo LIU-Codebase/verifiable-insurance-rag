@@ -179,5 +179,44 @@ API: start with `NAVISIO_MAX=1` (optional `NAVISIO_DEVICE`, `NAVISIO_EMBED`, `NA
 send `"mode": "max"`. The default engine stays offline and CPU-only (AGENTS.md); this mode is never used unless
 requested.
 
-Not yet measured: the models could not be downloaded in the development workspace, so the code is tested with
-stand-in models only; accuracy and timing come from the first real run.
+### Results of the first real run (Colab T4, 20 Dec 2026)
+
+BGE-M3 + bge-reranker-v2-m3 + Qwen 2.5 14B q4_K_M, all 37 questions, no errors. Scored requirement by requirement
+against the same AI-written answer keys as the rules-only mode (kept outside the repository; C = 1, P = 0.5,
+M or W = 0). Rules-only figures are the blind first-run scores of each set. "Max report" is everything the max-mode
+report shows (frozen facts, review supplement, neural provision table, verified model answer); "model only" is the
+model's answer alone. A wrong statement on a requirement the facts already answered lowers it from C to P.
+
+| Set | Requirements | Rules-only | Max report | Model only |
+|---|---:|---:|---:|---:|
+| Dev (10 questions, rules tuned on them) | 50 | 81.0% | 75.0% | 44.0% |
+| Held-out A (7, seen while fixing the rules) | 26 | 69.2% | 51.9% | 48.1% |
+| Held-out B (8, blind) | 25 | 62.0% | 58.0% | 48.0% |
+| Held-out C (6, blind) | 15 | 60.0% | 50.0% | 43.3% |
+| Held-out D (6, blind) | 13 | 23.1% | 84.6% | 69.2% |
+| Blind B + C + D | 53 | 51.9% | 62.3% | 51.9% |
+| All 37 | 129 | 66.7% | 65.1% | 48.1% |
+
+Critical requirements only: all 37 = 73.5% rules-only vs 73.5% max report; blind B + C + D = 55.4% vs 68.5%.
+Requirements judged wrong (W): rules-only 0, max report 10, model only 19.
+
+What this shows:
+- Neural ranking finds the governing article for topics the rules have no glossary entry for (held-out D:
+  23% to 85%), so on unseen question types max mode generalises better.
+- Where the rules are strong (dev, held-out A) max mode is worse: the model contradicts correct deterministic facts
+  or answers from the wrong section (e.g. it gave Allianz's 3-day legal-protection notice period, art. 8.9, for
+  theft and liability claims, which have 5 days).
+- A verified quote proves provenance, not correctness: the quote is real, but the article can be the wrong one.
+  The status-conflict flag caught only 4 of the 19 wrong model answers.
+- Answer key D, requirement BIZ-HD-02 R2, was corrected while scoring: it missed Zurich 2.7.21 "Gelo", which the
+  model cited. With the original wording, max report on D would be 76.9%.
+
+Time per question on the T4: rules-only 1.55 s mean (Colab CPU); max mode 56.1 s mean (median 47.2 s; ranking
+1.2 s, model answer the rest; the first question 242 s while the model loads). Index build 87 s once.
+
+Quote verification fix found by this run: 37 of 92 quotes had been rejected; 18 were correct quotes refused because
+straight and curly quote marks were not treated as equal (a `re.escape` detail), 6 were exact quotes with a
+mis-copied chunk id. Both are fixed (a mis-copied id is re-pointed only to a chunk shown to the model for that
+document, recorded as `cited_chunk_id`); the remaining 13 rejections are spliced or reworded quotes. Re-check a
+finished run without a GPU: `python scripts/reverify_max.py outputs/max_eval/all_results.jsonl --out DIR`.
+After re-verification: 78 verified points, 14 rejected, 8 answers without a verified quote.

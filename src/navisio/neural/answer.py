@@ -96,8 +96,9 @@ def locate(chunk_text: str, quote: str) -> tuple[int, int] | None:
     if len(q) < 12:
         return None
     parts = [re.escape(p) for p in q.split(" ")]
+    # re.escape leaves quote marks unescaped (Python >= 3.7): map them to every typographic form.
     pattern = (
-        r"\s+".join(parts).replace("'", "['\u2019]").replace('\\"', '["\u201c\u201d]')
+        r"\s+".join(parts).replace("'", "['\u2019]").replace('"', '["\u201c\u201d]')
     )
     m = re.search(pattern, chunk_text)
     return (m.start(), m.end()) if m else None
@@ -171,8 +172,20 @@ def verify(raw: dict, found: dict, chunks: dict, corpus) -> dict:
         points = []
         for p in d.get("points", []) or []:
             cid, quote = p.get("chunk_id", ""), p.get("quote", "")
+            cited = cid
             ok = cid in chunks and chunks[cid][0] == doc_id
             span = locate(chunks[cid][1], quote) if ok else None
+            if (
+                span is None
+            ):  # mis-copied chunk id: accept only an exact match in another chunk shown for this doc
+                for other, (owner, text) in chunks.items():
+                    if (
+                        owner == doc_id
+                        and other != cid
+                        and (span := locate(text, quote))
+                    ):
+                        cid = other
+                        break
             if span is None:
                 rejected += 1
                 points.append({**p, "verified": False})
@@ -191,6 +204,7 @@ def verify(raw: dict, found: dict, chunks: dict, corpus) -> dict:
                         "pages": list(chunk.pages),
                         "heading_path": chunk.heading_path,
                     },
+                    **({"cited_chunk_id": cited} if cited != cid else {}),
                 }
             )
         status = d.get("status") if d.get("status") in STATUSES else "not_found"

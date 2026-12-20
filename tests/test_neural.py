@@ -288,3 +288,108 @@ def test_runner_crash_is_retried_then_recorded(tmp_path, monkeypatch):
         summary["errors"] == 1
         and "runner has unexpectedly stopped" in (out / "timings.csv").read_text()
     )
+
+
+def test_locate_matches_curly_quote_marks():
+    from navisio.neural.answer import locate
+
+    text = "La garanzia è estesa alle “Cose assicurate” (def. al punto 2.4) dal crollo dell’edificio."
+    assert (
+        locate(
+            text,
+            'estesa alle "Cose assicurate" (def. al punto 2.4) dal crollo dell\'edificio',
+        )
+        is not None
+    )
+    assert (
+        locate(text, "estesa alle Cose assicurate (def. al punto 2.4)") is None
+    )  # dropped marks are not exact
+
+
+def test_verify_relocates_miscopied_chunk_id_only_within_shown_chunks():
+    from types import SimpleNamespace
+
+    from navisio.neural.answer import verify
+
+    chunk_a = SimpleNamespace(
+        text="Primo testo del contratto qualsiasi.", pages=(1,), heading_path="A"
+    )
+    chunk_b = SimpleNamespace(
+        text="Il termine è di 30 giorni dalla scadenza.", pages=(2,), heading_path="B"
+    )
+    corpus = SimpleNamespace(
+        documents={"d": SimpleNamespace(chunks={"a": chunk_a, "b": chunk_b})}
+    )
+    found = {"documents": [{"doc_id": "d", "status": "provision_found"}]}
+    raw = {
+        "documents": [
+            {
+                "doc_id": "d",
+                "status": "covered_in_base_terms",
+                "answer": "x",
+                "points": [
+                    {
+                        "statement": "s",
+                        "chunk_id": "a",
+                        "quote": "Il termine è di 30 giorni dalla scadenza",
+                    },
+                    {
+                        "statement": "t",
+                        "chunk_id": "a",
+                        "quote": "testo che non esiste nel contratto",
+                    },
+                ],
+            }
+        ]
+    }
+    shown = {"a": ("d", chunk_a.text), "b": ("d", chunk_b.text)}
+    out = verify(raw, found, shown, corpus)
+    points = out["documents"][0]["points"]
+    assert points[0]["source"]["chunk_id"] == "b" and points[0]["cited_chunk_id"] == "a"
+    assert out["rejected_points"] == 1
+    out = verify(
+        raw, found, {"a": shown["a"]}, corpus
+    )  # chunk b was not shown to the model: no relocation
+    assert out["rejected_points"] == 2
+
+
+def test_reverify_script_rechecks_a_finished_run(tmp_path, monkeypatch):
+    import importlib.util
+
+    out = tmp_path / "max"
+    mod = _script(monkeypatch, FakeOllama)
+    assert (
+        mod.main(
+            [
+                "--phase",
+                "all",
+                "--out",
+                str(out),
+                "--device",
+                "cpu",
+                "--only",
+                "BIZ-HO-04",
+                "BIZ-HC-06",
+            ]
+        )
+        == 0
+    )
+    spec = importlib.util.spec_from_file_location(
+        "reverify_max", ROOT / "scripts" / "reverify_max.py"
+    )
+    rev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rev)
+    assert (
+        rev.main([str(out / "all_results.jsonl"), "--out", str(tmp_path / "rev")]) == 0
+    )
+    before = json.loads((out / "summary.json").read_text())
+    after = json.loads((tmp_path / "rev" / "summary.json").read_text())
+    assert (
+        after["questions"] == 2
+        and after["verified_points"] == before["verified_points"]
+    )
+    row = json.loads(
+        (tmp_path / "rev" / "all_results.jsonl").read_text().splitlines()[0]
+    )
+    assert row["max"]["review_supplement"]["model_answer"]["reverified"] is True
+    assert (tmp_path / "rev" / "reports" / "BIZ-HO-04.html").exists()
