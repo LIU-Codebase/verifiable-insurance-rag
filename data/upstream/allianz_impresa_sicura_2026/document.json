@@ -1,0 +1,13 @@
+{
+  "doc_id": "allianz_impresa_sicura_2026",
+  "carrier": "allianz",
+  "parser": "pymupdf",
+  "mode": "rules",
+  "n_pages": 92,
+  "state": "safe",
+  "reasons": [],
+  "seconds": {
+    "segmentation": 0.1,
+    "embedding": 0.08
+  }
+}

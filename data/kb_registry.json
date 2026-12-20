@@ -1,0 +1,28 @@
+{
+  "registry_version": "1.0",
+  "documents": [
+    {
+      "doc_id": "zurich_impresa_cga",
+      "aliases": ["zurich_impresa_2023"],
+      "insurer": "Zurich Insurance plc",
+      "product": "Zurich Impresa",
+      "edition": "03/2023",
+      "variant": "Versione Rischi Nominati",
+      "language": "it",
+      "source": {"kind": "main_output", "path": "data/upstream/zurich_impresa_2023"},
+      "upstream_doc_id": "zurich_impresa_2023",
+      "pdf": "data/policies/zurich_impresa_2023.pdf"
+    },
+    {
+      "doc_id": "allianz_impresa_sicura_2026",
+      "insurer": "Allianz S.p.A.",
+      "product": "Impresa Sicura",
+      "edition": "04/07/2026",
+      "variant": "Edizione 452",
+      "language": "it",
+      "source": {"kind": "main_output", "path": "data/upstream/allianz_impresa_sicura_2026"},
+      "upstream_doc_id": "allianz_impresa_sicura_2026",
+      "pdf": "data/policies/allianz_impresa_sicura_2026.pdf"
+    }
+  ]
+}

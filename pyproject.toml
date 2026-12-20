@@ -11,9 +11,12 @@ description = "Offline comparison and evidence retrieval for segmented policy do
 [project.optional-dependencies]
 semantic = ["onnxruntime>=1.18,<2", "tokenizers>=0.19,<1", "numpy>=1.26,<3"]
 test = ["pytest>=8,<10"]
+api = ["fastapi>=0.110,<1", "uvicorn>=0.29,<1"]
+api-test = ["fastapi>=0.110,<1", "httpx>=0.27,<1"]
 
 [project.scripts]
 navisio-compare = "navisio.cli:main"
+navisio-api = "navisio.api:main"
 
 [tool.setuptools.package-data]
 navisio = ["terms.json"]

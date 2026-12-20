@@ -1,0 +1,34 @@
+{
+  "doc_id": "allianz_impresa_sicura_2026",
+  "carrier": "allianz",
+  "profile": "inferred from the document",
+  "state": "safe",
+  "reasons": [],
+  "parsing_state": null,
+  "segments": 460,
+  "types": {
+    "preamble": 13,
+    "table": 1,
+    "glossary": 4,
+    "definition": 97,
+    "subheading": 78,
+    "toc": 1,
+    "article": 208,
+    "clause": 50,
+    "section": 8
+  },
+  "review_segments": 0,
+  "body_start_page": 13,
+  "parser_repairs": {},
+  "signals": {
+    "units": 258,
+    "gaps": 0,
+    "empty": 0,
+    "review": 0,
+    "segments": 460,
+    "gap_share": 0.0,
+    "empty_share": 0.0,
+    "review_share": 0.0,
+    "loose_share": 0.0011987472951699662
+  }
+}

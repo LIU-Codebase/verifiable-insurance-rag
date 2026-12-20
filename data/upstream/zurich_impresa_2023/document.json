@@ -1,0 +1,13 @@
+{
+  "doc_id": "zurich_impresa_2023",
+  "carrier": "zurich",
+  "parser": "pymupdf",
+  "mode": "rules",
+  "n_pages": 188,
+  "state": "safe",
+  "reasons": [],
+  "seconds": {
+    "segmentation": 0.04,
+    "embedding": 0.1
+  }
+}

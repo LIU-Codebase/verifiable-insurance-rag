@@ -1,0 +1,36 @@
+{
+  "doc_id": "zurich_impresa_2023",
+  "carrier": "zurich",
+  "profile": "product profile zurich_impresa.yaml",
+  "state": "safe",
+  "reasons": [],
+  "parsing_state": null,
+  "segments": 604,
+  "types": {
+    "preamble": 26,
+    "table": 36,
+    "toc": 2,
+    "glossary": 3,
+    "definition": 143,
+    "section": 10,
+    "question": 48,
+    "article": 136,
+    "clause": 192,
+    "annex": 1,
+    "form": 7
+  },
+  "review_segments": 16,
+  "body_start_page": 61,
+  "parser_repairs": {},
+  "signals": {
+    "units": 328,
+    "gaps": 2,
+    "empty": 0,
+    "review": 16,
+    "segments": 604,
+    "gap_share": 0.006097560975609756,
+    "empty_share": 0.0,
+    "review_share": 0.026490066225165563,
+    "loose_share": 0.0
+  }
+}

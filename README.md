@@ -1,5 +1,7 @@
 # Navisio comparison engine
 
+**19 Dec 2026:** knowledge-base connection, HTTP API for a front end and the governing-provision review layer are described in [docs/WP3_INTEGRATION.md](docs/WP3_INTEGRATION.md).
+
 For the December 7 offline demonstration, open the [frozen comparison and replay guide](docs/FINAL_GPU_EVALUATION.md).
 
 The current LLM checkpoint uses a local Ollama GGUF server on Colab or a workstation. See the [Phase A runbook](experiments/colab/phase_a.md) for the gated pilot and import commands.

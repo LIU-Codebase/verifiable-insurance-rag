@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import upstream
 from .models import Chunk, Document, Segment
 
 
@@ -84,6 +85,48 @@ def validate_provenance(
         warnings.append(f"{where}: incomplete block/page provenance for {segment.id}")
 
 
+def upstream_rows(entry: dict, where: str, registry: Path, digest, warnings) -> dict | None:
+    """Rows from a knowledge-base pipeline source, or None for fixture files.
+
+    A registry entry may replace ``segments``/``chunks`` with ``source``:
+    ``{"kind": "main_output", "path": "<main.py document folder>"}`` or
+    ``{"kind": "kb_sqlite", "path": "<knowledge-base folder>", "document": "<id or name>"}``.
+    Relative paths resolve like fixture paths (against the registry's parent folder).
+    ``upstream_doc_id`` may pin the expected upstream identifier.
+    """
+    source = entry.get("source")
+    if source is None:
+        return None
+    if not isinstance(source, dict):
+        raise DataError(f"{where}: source must be an object")
+    kind = source.get("kind")
+    base = Path(string(source, "path", where + ".source"))
+    base = base if base.is_absolute() else registry.parent.parent / base
+    try:
+        if kind == "main_output":
+            upstream_id, segments, chunks, raw = upstream.main_output_rows(base)
+            for data in raw:
+                digest.update(hashlib.sha256(data).digest())
+        elif kind == "kb_sqlite":
+            upstream_id, segments, chunks, notes = upstream.kb_sqlite_rows(
+                base, string(source, "document", where + ".source")
+            )
+            warnings.extend(notes)
+            digest.update(
+                hashlib.sha256(
+                    json.dumps([segments, chunks], sort_keys=True).encode()
+                ).digest()
+            )
+        else:
+            raise DataError(f"{where}: unknown source kind {kind!r}")
+    except upstream.UpstreamError as exc:
+        raise DataError(str(exc)) from exc
+    expected = entry.get("upstream_doc_id")
+    if expected is not None and expected != upstream_id:
+        raise DataError(f"{where}: upstream doc_id {upstream_id} != {expected}")
+    return {"upstream_id": upstream_id, "segments": segments, "chunks": chunks}
+
+
 def load_registry(path: Path) -> Corpus:
     path = Path(path).resolve()
     digest = hashlib.sha256()
@@ -118,9 +161,17 @@ def load_registry(path: Path) -> Corpus:
             aliases[name] = doc_id
         doc = Document(doc_id, insurer, product, edition, {}, {})
         documents[doc_id] = doc
+        loaded = upstream_rows(entry, where, path, digest, warnings)
         for kind in ("segments", "chunks"):
-            file = path.parent.parent / string(entry, kind, where)
-            for row, loc in records(read(file), str(file)):
+            if loaded is None:
+                file = path.parent.parent / string(entry, kind, where)
+                rows = read(file)
+            else:
+                file = Path(f"{where}.source.{kind}")
+                rows = loaded[kind]
+            for row, loc in records(rows, str(file)):
+                if loaded is not None and row.get("doc_id") == loaded["upstream_id"]:
+                    row = {**row, "doc_id": doc_id}
                 if row.get("doc_id") != doc_id:
                     raise DataError(f"{loc}: expected doc_id {doc_id}")
                 physical_pages = pages(row, loc)
