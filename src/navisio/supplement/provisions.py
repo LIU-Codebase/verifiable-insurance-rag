@@ -562,18 +562,32 @@ def _heading_concepts(heading: str, terms) -> set[str]:
     return {c for c, t, _, _ in terms if _hits(t, heading)}
 
 
-def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | None:
+def find(
+    corpus,
+    doc_ids: list[str],
+    question: str,
+    per_doc: int = 3,
+    candidates: dict | None = None,
+) -> dict | None:
+    """Governing provisions per document.
+
+    ``candidates`` (optional) maps doc_id -> ordered list of ``Unit`` chosen by another ranker (the neural
+    max-performance mode); the structural analysis below is the same either way.
+    """
     terms = _terms(question)
-    if not terms:
+    if not terms and not candidates:
         return None
     docs = []
     peril_focus = not ({"duty", "term"} & {t[3] for t in terms})
     for doc_id in doc_ids:
         doc = corpus.documents[doc_id]
         units = _units(doc)
-        scored = _score(units, terms, question)
-        best = scored[0][0] if scored else 0
-        chosen = [u for sc, u in scored if sc >= 0.45 * best][:per_doc]
+        if candidates is not None and doc_id in candidates:
+            chosen = list(candidates[doc_id])[:per_doc]
+        else:
+            scored = _score(units, terms, question)
+            best = scored[0][0] if scored else 0
+            chosen = [u for sc, u in scored if sc >= 0.45 * best][:per_doc]
         provisions = []
         numbers = {x.number for x in units}
         matched = [
@@ -622,6 +636,7 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
                     "derogates": m,
                     "concepts": sorted(_heading_concepts(u.heading, terms)),
                     "match": how,
+                    "chunk_ids": [c.chunk_id for c in u.chunks],
                     "opening": (opening := _first_sentence(u)),
                     "figures": _figures(u),
                     "conditions": _conditions(u, _span_in(u, opening), terms),
@@ -694,7 +709,11 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
         return None
     for d in docs:
         d["summary"] = status_text(d)
-    return {"concepts": sorted({c for c, *_ in terms}), "documents": docs}
+    return {
+        "concepts": sorted({c for c, *_ in terms}),
+        "documents": docs,
+        "ranker": "neural" if candidates is not None else "lexical",
+    }
 
 
 def status_text(d: dict) -> str:

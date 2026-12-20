@@ -1,0 +1,293 @@
+"""Model-written answers whose every point is checked against the source text.
+
+The model (Qwen via a local Ollama server) receives, per document, the articles chosen by the ranker with
+their chunk ids and the structural findings (optional / excluded / condition notes). It must return JSON:
+per document a short answer, a status and points, each point with the chunk id and a verbatim Italian quote.
+
+Checks after generation (the model is never trusted on its own):
+* every quote must occur in the cited chunk (whitespace-insensitive); otherwise the point is rejected;
+* the model's status is compared with the structural status; disagreements are reported as conflicts;
+* a document whose answer keeps no verified point is marked ``unsupported``.
+"""
+
+import json
+import re
+import time
+
+from ..ollama_local import Ollama, options
+
+LLM_MODEL = "qwen2.5:14b-instruct-q4_K_M"
+STATUSES = [
+    "covered_in_base_terms",
+    "optional_add_on",
+    "excluded",
+    "conditional",
+    "not_found",
+]
+STRUCTURAL_TO_MODEL = {
+    "optional_requires_schedule": {"optional_add_on", "conditional"},
+    "excluded_unless_optional_selected": {"excluded", "optional_add_on"},
+    "excluded_in_general_terms": {"excluded"},
+    "conditional_on_schedule": {"conditional", "optional_add_on"},
+    "provision_found": {
+        "covered_in_base_terms",
+        "conditional",
+        "excluded",
+        "optional_add_on",
+    },
+    "no_matching_provision": set(STATUSES),
+}
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "documents": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "doc_id": {"type": "string"},
+                    "answer": {"type": "string"},
+                    "status": {"type": "string", "enum": STATUSES},
+                    "points": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "statement": {"type": "string"},
+                                "chunk_id": {"type": "string"},
+                                "quote": {"type": "string"},
+                            },
+                            "required": ["statement", "chunk_id", "quote"],
+                        },
+                    },
+                },
+                "required": ["doc_id", "answer", "status", "points"],
+            },
+        },
+        "comparison": {"type": "string"},
+    },
+    "required": ["documents", "comparison"],
+}
+
+SYSTEM = """You are an insurance-policy analyst. Answer ONLY from the policy passages provided.
+Rules:
+- For each document give a short answer in English, a status and 1-5 points.
+- Every point must contain a verbatim quote copied exactly from ONE passage (Italian, at most 40 words) and that
+  passage's chunk_id. Never translate or paraphrase inside "quote".
+- status: covered_in_base_terms | optional_add_on (applies only if selected in the schedule) | excluded |
+  conditional (depends on a stated condition) | not_found (the passages do not answer the question).
+- A general policy set does not contain the customer's schedule: never say an optional guarantee applies.
+- Respect the structural findings given for each article unless a passage clearly contradicts them.
+- State limits, deadlines, percentages and conditions exactly as written. If unsure, say so and use not_found."""
+
+
+def _norm(s: str) -> str:
+    return re.sub(
+        r"\s+",
+        " ",
+        (s or "").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"'),
+    ).strip()
+
+
+def locate(chunk_text: str, quote: str) -> tuple[int, int] | None:
+    """Exact span of ``quote`` in ``chunk_text`` ignoring whitespace/quote-mark differences."""
+    q = _norm(quote).strip(' ."“”')
+    if len(q) < 12:
+        return None
+    parts = [re.escape(p) for p in q.split(" ")]
+    pattern = (
+        r"\s+".join(parts).replace("'", "['\u2019]").replace('\\"', '["\u201c\u201d]')
+    )
+    m = re.search(pattern, chunk_text)
+    return (m.start(), m.end()) if m else None
+
+
+NOTE = {
+    "optional": "OPTIONAL (only if selected in the schedule)",
+    "conditional": "CONDITIONAL",
+    "exclusion": "EXCLUSION ARTICLE",
+    "none_detected": "no activation condition detected",
+}
+
+
+def build_messages(
+    corpus, found: dict, question: str, char_budget: int = 26000
+) -> tuple[list, dict]:
+    """Prompt with per-document passages (chunk ids) and structural findings; returns (messages, chunks)."""
+    chunks = {}
+    per_doc = max(4000, char_budget // max(1, len(found["documents"])))
+    blocks = []
+    for d in found["documents"]:
+        doc = corpus.documents[d["doc_id"]]
+        lines = [
+            f"## DOCUMENT {d['doc_id']} ({doc.insurer} - {doc.product}, {doc.edition})",
+            f"Structural finding: {d['summary']}",
+        ]
+        used, seen = 0, set()
+        ordered = []
+        for p in d["provisions"]:
+            ordered.append(
+                (
+                    "head",
+                    f"### Article {p['article']} - {p['heading']} [{NOTE[p['activation']]}]",
+                )
+            )
+            ordered += [("chunk", cid) for cid in p.get("chunk_ids") or []]
+        if d.get("exclusions"):
+            ordered.append(("head", "### Exclusion wording that names the topic"))
+            ordered += [("chunk", e["source"]["chunk_id"]) for e in d["exclusions"]]
+        for kind, value in ordered:
+            if kind == "head":
+                lines.append(value)
+                continue
+            if value in seen or value not in doc.chunks or used >= per_doc:
+                continue
+            seen.add(value)
+            text = doc.chunks[value].text[: per_doc - used]
+            chunks[value] = (d["doc_id"], doc.chunks[value].text)
+            lines.append(f"[chunk_id: {value}]\n{text}")
+            used += len(text)
+        blocks.append("\n".join(lines))
+    user = (
+        f"QUESTION: {question}\n\n"
+        + "\n\n".join(blocks)
+        + "\n\nReturn the JSON for every document listed."
+    )
+    return [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": user},
+    ], chunks
+
+
+def verify(raw: dict, found: dict, chunks: dict, corpus) -> dict:
+    structural = {d["doc_id"]: d["status"] for d in found["documents"]}
+    out_docs, conflicts, rejected = [], [], 0
+    by_id = {
+        d.get("doc_id"): d for d in raw.get("documents", []) if isinstance(d, dict)
+    }
+    for doc_id, s_status in structural.items():
+        d = by_id.get(doc_id, {"answer": "", "status": "not_found", "points": []})
+        points = []
+        for p in d.get("points", []) or []:
+            cid, quote = p.get("chunk_id", ""), p.get("quote", "")
+            ok = cid in chunks and chunks[cid][0] == doc_id
+            span = locate(chunks[cid][1], quote) if ok else None
+            if span is None:
+                rejected += 1
+                points.append({**p, "verified": False})
+                continue
+            chunk = corpus.documents[doc_id].chunks[cid]
+            points.append(
+                {
+                    "statement": p.get("statement", ""),
+                    "verified": True,
+                    "source": {
+                        "doc_id": doc_id,
+                        "chunk_id": cid,
+                        "start": span[0],
+                        "end": span[1],
+                        "quote": chunk.text[span[0] : span[1]],
+                        "pages": list(chunk.pages),
+                        "heading_path": chunk.heading_path,
+                    },
+                }
+            )
+        status = d.get("status") if d.get("status") in STATUSES else "not_found"
+        if status not in STRUCTURAL_TO_MODEL.get(s_status, set(STATUSES)):
+            conflicts.append(
+                {
+                    "doc_id": doc_id,
+                    "model_status": status,
+                    "structural_status": s_status,
+                }
+            )
+        verified = [p for p in points if p["verified"]]
+        out_docs.append(
+            {
+                "doc_id": doc_id,
+                "answer": d.get("answer", ""),
+                "status": status,
+                "structural_status": s_status,
+                "supported": bool(verified) or status == "not_found",
+                "points": verified,
+                "rejected_points": [p for p in points if not p["verified"]],
+            }
+        )
+    return {
+        "documents": out_docs,
+        "comparison": raw.get("comparison", ""),
+        "conflicts": conflicts,
+        "rejected_points": rejected,
+    }
+
+
+class AnswerWriter:
+    def __init__(
+        self,
+        model: str = LLM_MODEL,
+        base: str = "http://127.0.0.1:11434",
+        context: int = 12288,
+        max_tokens: int = 1800,
+        client=None,
+    ):
+        self.model = model
+        self.client = client or Ollama(base, timeout=900)
+        self.opts = options(max_tokens, context=context)
+
+    def answer(self, corpus, found: dict, question: str) -> dict:
+        messages, chunks = build_messages(corpus, found, question)
+        t = time.perf_counter()
+        reply = self.client.chat(self.model, messages, SCHEMA, self.opts)
+        seconds = time.perf_counter() - t
+        try:
+            raw = json.loads(reply["message"]["content"])
+        except (KeyError, json.JSONDecodeError) as exc:
+            return {
+                "model": self.model,
+                "error": f"invalid JSON: {exc}",
+                "seconds": round(seconds, 2),
+                "documents": [],
+            }
+        checked = verify(raw, found, chunks, corpus)
+        return {
+            "model": self.model,
+            "seconds": round(seconds, 2),
+            "eval_tokens": reply.get("eval_count"),
+            "prompt_tokens": reply.get("prompt_eval_count"),
+            **checked,
+        }
+
+
+def markdown(ans: dict, products: dict) -> str:
+    if not ans or ans.get("error"):
+        return f"## Model answer\n\nNot available: {ans.get('error') if ans else 'not run'}\n"
+    lines = [
+        "## Model answer (quotes checked against the source)",
+        "",
+        (
+            f"Model: `{ans['model']}`. Points whose quote did not match the cited passage were removed "
+            f"({ans['rejected_points']} removed)."
+        ),
+        "",
+    ]
+    for d in ans["documents"]:
+        lines.append(
+            f"### {products.get(d['doc_id'], d['doc_id'])}: {d['status'].replace('_', ' ')}"
+            + ("" if d["supported"] else " (no verified support)")
+        )
+        lines.append("")
+        lines.append(d["answer"])
+        for p in d["points"]:
+            s = p["source"]
+            lines.append(
+                f"- {p['statement']} — “{_norm(s['quote'])}” (p. {', '.join(map(str, s['pages']))}, `{s['chunk_id']}`)"
+            )
+        lines.append("")
+    for c in ans["conflicts"]:
+        lines.append(
+            f"- Conflict for {c['doc_id']}: model says {c['model_status']}, document structure says {c['structural_status']}."
+        )
+    if ans.get("comparison"):
+        lines += ["", "**Comparison:** " + ans["comparison"]]
+    return "\n".join(lines) + "\n"

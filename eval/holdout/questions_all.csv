@@ -1,0 +1,38 @@
+question_id,split,question_en
+BIZ-DEV-01,dev,Compare the basic fire/property-damage coverage approach in Zurich Impresa and Allianz Impresa Sicura. Does the label “All Risks” mean every event is insured?
+BIZ-DEV-02,dev,Compare what triggers business-interruption protection and how the indemnity is defined under Zurich Impresa and Allianz Impresa Sicura.
+BIZ-DEV-03,dev,"For insured fire losses and business-interruption losses, compare the notification deadlines stated by Zurich and Allianz. Are the deadlines identical across sections?"
+BIZ-DEV-04,dev,"A customer misses a premium instalment after paying the first one. Compare when Zurich and Allianz suspend coverage. Would each remain active 20 full days after the missed due date, assuming no payment was made?"
+BIZ-DEV-05,dev,"Suppose the quoted annual base premium is €1,200 before any instalment surcharge. What total annual premium would Allianz quote for semiannual, four-monthly, and quarterly payments? What can be concluded about Zurich from its supplied terms?"
+BIZ-DEV-06,dev,Does ordinary business third-party liability (RCT) extend to an accident in the USA or Canada during a business fair or trade-negotiation trip under Zurich and Allianz? Distinguish this from the normal territorial rule.
+BIZ-DEV-07,dev,"How do Zurich and Allianz treat products delivered to the USA, Canada, and Mexico under product liability? Can the user assume direct exports there are covered without a policy schedule?"
+BIZ-DEV-08,dev,"A company asks whether earthquake and flood losses are automatically covered by the two business-property products. Only the general sets are available, not the personalised policy schedules. How should each insurer be described?"
+BIZ-DEV-09,dev,"Compare theft of machinery or contents placed outdoors. Is outdoor theft always excluded under Zurich, and is it automatically insured under Allianz?"
+BIZ-DEV-10,dev,A customer loses digital files after a cyber incident. Compare Zurich and Allianz: does either general property section automatically reimburse the commercial value of the lost data? Does Allianz data-recovery assistance change the property exclusion?
+BIZ-HO-01,holdout_a,"After a burglary at the insured premises, how many days does the business have to notify Zurich and Allianz, and must it also report the theft to the authorities?"
+BIZ-HO-02,holdout_a,"After a claim has been paid or refused, can the insurer or the policyholder cancel the Zurich and Allianz contracts, and with how much notice?"
+BIZ-HO-03,holdout_a,Are damages to machinery caused by electrical surges or other electrical phenomena covered automatically by the Zurich and Allianz property sections?
+BIZ-HO-04,holdout_a,"If the weight of snow makes the roof of the insured building collapse, do Zurich and Allianz pay, and what conditions apply?"
+BIZ-HO-05,holdout_a,"Is accidental breakage of glass panes (lastre) in the shop covered by Zurich and Allianz, and are there excluded causes?"
+BIZ-HO-06,holdout_a,"A visitor is injured at the business premises and claims damages. Within how many days must the insured notify Zurich and Allianz under general third-party liability, and may the insured settle with the visitor directly?"
+BIZ-HO-07,holdout_a,"Do the Zurich and Allianz premiums and sums insured increase automatically each year, and on what basis?"
+BIZ-HB-01,holdout_b,A water pipe bursts inside the insured building and soaks the stock. Is water damage of this kind covered automatically by Zurich and Allianz?
+BIZ-HB-02,holdout_b,"An employee is injured at work and sues the company. Do Zurich and Allianz cover the employer's liability towards its own workers, and under what conditions?"
+BIZ-HB-03,holdout_b,Thieves steal cash and valuables kept on the premises. How do Zurich and Allianz treat theft of cash and valuables?
+BIZ-HB-04,holdout_b,Are goods damaged while being transported on the insured's own vehicles covered by Zurich and Allianz?
+BIZ-HB-05,holdout_b,"Does either policy include legal protection (legal expenses) for the business, and what kinds of disputes are covered?"
+BIZ-HB-06,holdout_b,"If the company has other insurance policies covering the same risk, what must it tell Zurich and Allianz?"
+BIZ-HB-07,holdout_b,"If the business changes its activity in a way that increases the risk, must it inform Zurich and Allianz, and what happens if it does not?"
+BIZ-HB-08,holdout_b,"Is damage caused by vandalism, riots or strikes covered automatically by the Zurich and Allianz property sections?"
+BIZ-HC-01,holdout_c,A production machine breaks down because of a sudden internal mechanical failure. Is machinery breakdown covered by Zurich and Allianz?
+BIZ-HC-02,holdout_c,Is theft committed by the company's own employees covered under the Zurich and Allianz theft sections?
+BIZ-HC-03,holdout_c,After a fire the company's tenants stop paying rent because the building is unusable. Do Zurich and Allianz cover the loss of rent?
+BIZ-HC-04,holdout_c,The premises stay closed and unattended for two months. Does theft cover still apply under Zurich and Allianz?
+BIZ-HC-05,holdout_c,Is accidental pollution caused to third parties covered under the general liability sections of Zurich and Allianz?
+BIZ-HC-06,holdout_c,A laptop and an office computer are damaged when coffee is spilled on them. Are electronic equipment damages of this kind covered by Zurich and Allianz?
+BIZ-HD-01,holdout_d,"After a fire, the company must pay to demolish damaged structures and remove the debris. Do Zurich and Allianz cover demolition and debris removal costs?"
+BIZ-HD-02,holdout_d,Water pipes freeze in winter and burst. Is frost damage of this kind covered by Zurich and Allianz?
+BIZ-HD-03,holdout_d,"If the business moves its stock and machinery to a new address, does the property cover follow them during and after the move?"
+BIZ-HD-04,holdout_d,How do Zurich and Allianz calculate the indemnity for damaged buildings and machinery: new replacement value or actual value?
+BIZ-HD-05,holdout_d,"Once the amount of a property claim has been agreed, within how many days must Zurich and Allianz pay the indemnity?"
+BIZ-HD-06,holdout_d,Are customers' goods held by the company for repair or storage covered under the liability sections of Zurich and Allianz?

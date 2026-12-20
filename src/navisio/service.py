@@ -55,6 +55,10 @@ class Service:
         self._lock = threading.Lock()
         self.reload()
 
+    def enable_max(self, ranker, writer=None) -> None:
+        """Turn on the max-performance mode (neural ranking; model answers if ``writer`` is given)."""
+        self.ranker, self.writer = ranker, writer
+
     def reload(self) -> None:
         """Re-read the registry (after a document was added)."""
         self.corpus: Corpus = load_registry(self.registry)
@@ -119,6 +123,7 @@ class Service:
         top_k: int = 14,
         expansion_depth: int = 2,
         include_supplement: bool = True,
+        mode: str = "fast",
     ) -> dict:
         question = (question or "").strip()
         if not question:
@@ -129,6 +134,10 @@ class Service:
             raise ServiceError("top_k must be between 1 and 50")
         if not 0 <= expansion_depth <= 8:
             raise ServiceError("expansion_depth must be between 0 and 8")
+        if mode not in ("fast", "max"):
+            raise ServiceError("mode must be 'fast' or 'max'")
+        if mode == "max" and getattr(self, "ranker", None) is None:
+            raise ServiceError("max mode is not enabled on this server")
         doc_ids = self.resolve(documents)
         if len(doc_ids) < 2:
             raise ServiceError("Select at least two distinct documents to compare")
@@ -149,7 +158,25 @@ class Service:
             if include_supplement:
                 calculations = augment(question, data["contract_facts"])
                 extra = supplement(self.corpus, result)
-                governing = provisions.find(self.corpus, doc_ids, question)
+                timing = {}
+                model_answer = ranker_debug = None
+                if mode == "max":
+                    t0 = perf_counter()
+                    candidates, ranker_debug = self.ranker.candidates(
+                        self.corpus, doc_ids, question
+                    )
+                    timing["ranking_seconds"] = round(perf_counter() - t0, 3)
+                    governing = provisions.find(
+                        self.corpus, doc_ids, question, candidates=candidates
+                    )
+                    if governing and self.writer is not None:
+                        t0 = perf_counter()
+                        model_answer = self.writer.answer(
+                            self.corpus, governing, question
+                        )
+                        timing["answer_seconds"] = round(perf_counter() - t0, 3)
+                else:
+                    governing = provisions.find(self.corpus, doc_ids, question)
         claims = {c["fact_id"]: c for c in files["verification"]["claims"]}
         facts = []
         for f in files["facts"]["deterministic"]:
@@ -157,7 +184,9 @@ class Service:
             facts.append({**f, "assessment": check.get("status")})
         evidence = [_evidence_view(e) for e in files["evidence"]["evidence"]]
         review = None
-        if include_supplement and (calculations or extra or governing):
+        if not include_supplement:
+            timing, model_answer, ranker_debug = {}, None, None
+        if include_supplement and (calculations or extra or governing or model_answer):
             review = {
                 "notice": REVIEW_NOTICE,
                 "calculations_markdown": calculations or None,
@@ -167,8 +196,18 @@ class Service:
                 ],
                 "markdown": (extra or {}).get("markdown"),
                 "governing_provisions": governing,
+                "model_answer": model_answer,
+                "ranker_debug": ranker_debug,
             }
             report += calculations + ("\n" + extra["markdown"] if extra else "")
+            if model_answer:
+                from .neural.answer import markdown as answer_markdown
+
+                products = {
+                    d.doc_id: f"{d.insurer} · {d.product}"
+                    for d in self.corpus.documents.values()
+                }
+                report += "\n" + answer_markdown(model_answer, products)
             if governing:
                 report += "\n" + provisions.markdown(governing)
         out = {
@@ -189,7 +228,9 @@ class Service:
                 "top_k": top_k,
                 "expansion_depth": expansion_depth,
                 "include_supplement": include_supplement,
+                "mode": mode,
             },
+            "timing": timing,
             "seconds": round(perf_counter() - start, 4),
         }
         from .report import build

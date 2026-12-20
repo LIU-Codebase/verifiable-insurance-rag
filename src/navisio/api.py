@@ -77,6 +77,10 @@ class AnalyzeRequest(BaseModel):
     expansion_depth: int = Field(
         2, ge=0, le=8, description="Reference hops from selected passages"
     )
+    mode: Literal["fast", "max"] = Field(
+        "fast",
+        description="max: neural ranking + quote-checked model answer (server started with NAVISIO_MAX=1)",
+    )
     include_supplement: bool = Field(
         True, description="Add the review-only supplement (never merged into facts)"
     )
@@ -214,6 +218,29 @@ def create_app(
         allow_headers=["*"],
     )
     app.state.service = service
+    if os.environ.get("NAVISIO_MAX") == "1":
+        # Max-performance mode: models load once at start-up (GPU recommended).
+        from .neural.answer import LLM_MODEL, AnswerWriter
+        from .neural.retrieval import (
+            EMBED_MODEL,
+            RERANK_MODEL,
+            NeuralRanker,
+            STEmbedder,
+            STReranker,
+        )
+
+        device = os.environ.get("NAVISIO_DEVICE") or None
+        ranker = NeuralRanker(
+            STEmbedder(os.environ.get("NAVISIO_EMBED", EMBED_MODEL), device=device),
+            STReranker(os.environ.get("NAVISIO_RERANK", RERANK_MODEL), device=device),
+        )
+        ranker.warm(service.corpus, list(service.corpus.documents))
+        writer = (
+            None
+            if os.environ.get("NAVISIO_LLM") == "none"
+            else AnswerWriter(os.environ.get("NAVISIO_LLM", LLM_MODEL))
+        )
+        service.enable_max(ranker, writer)
 
     def fail(exc: ServiceError):
         status = 404 if str(exc).startswith("Unknown") else 422
@@ -242,6 +269,7 @@ def create_app(
                 top_k=request.top_k,
                 expansion_depth=request.expansion_depth,
                 include_supplement=request.include_supplement,
+                mode=request.mode,
             )
         except ServiceError as exc:
             fail(exc)
@@ -258,6 +286,7 @@ def create_app(
                 top_k=request.top_k,
                 expansion_depth=request.expansion_depth,
                 include_supplement=request.include_supplement,
+                mode=request.mode,
             )
         except ServiceError as exc:
             fail(exc)

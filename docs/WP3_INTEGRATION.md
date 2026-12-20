@@ -145,3 +145,33 @@ Limits: one AI annotator, no insurance professional; small question sets; the ke
 outside this repository (see `AGENTS.md`) and delivered separately. The supplement remains review-only
 (integration decision A): it shows where the answer is and what the structure says about activation; it does not
 decide cover, and customer selections are unknown without the schedule.
+
+## 6. Max-performance mode (opt-in, GPU recommended)
+
+Why: held-out D showed that the CPU finder depends on a hand-written English-Italian glossary. The max mode
+replaces glossary-based article finding with neural models and adds a model-written answer, while keeping the
+deterministic checks.
+
+| Step | Model / method |
+|---|---|
+| Find articles | BGE-M3 dense similarity (multilingual) fused (RRF) with the lexical ranking, then bge-reranker-v2-m3 |
+| Structure | the same activation / exclusion / buy-back / condition analysis as the fast mode |
+| Answer | Qwen 2.5 14B (T4) or 32B (40-48 GB GPU) via local Ollama, JSON schema output |
+| Checks | every point needs a verbatim quote found in its cited chunk, otherwise it is removed; model status vs structural status disagreements are listed as conflicts; frozen facts and comparisons are unchanged |
+
+Run it: open `notebooks/max_performance_eval.ipynb` in Colab (T4) and Run all, or locally:
+
+```bash
+.venv/bin/pip install -e '.[max]'           # sentence-transformers, numpy
+ollama pull qwen2.5:14b-instruct-q4_K_M      # and keep `ollama serve` running
+.venv/bin/python scripts/run_max_eval.py --device cuda
+```
+
+It runs the 37 questions of `eval/holdout/questions_all.csv` in fast and max mode and writes
+`outputs/max_eval/all_results.jsonl`, `timings.csv`, `summary.json` and one report per question.
+API: start with `NAVISIO_MAX=1` (optional `NAVISIO_DEVICE`, `NAVISIO_EMBED`, `NAVISIO_RERANK`, `NAVISIO_LLM`) and
+send `"mode": "max"`. The default engine stays offline and CPU-only (AGENTS.md); this mode is never used unless
+requested.
+
+Not yet measured: the models could not be downloaded in the development workspace, so the code is tested with
+stand-in models only; accuracy and timing come from the first real run.

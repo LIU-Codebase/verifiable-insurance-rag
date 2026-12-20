@@ -1,0 +1,230 @@
+"""Max-performance mode with stand-in models: ranking plumbing, quote checks, conflicts, report."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip("numpy")
+
+from navisio.neural.answer import AnswerWriter, locate, verify
+from navisio.neural.retrieval import NeuralRanker
+from navisio.report import to_html, to_markdown
+from navisio.service import Service
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ["zurich_impresa_2023", "allianz_impresa_sicura_2026"]
+Q = "If the weight of snow makes the roof collapse, are we covered?"
+
+
+class HashEmbedder:
+    """Bag-of-words hashing 'embedding' (English snow -> Italian neve via a tiny lexicon)."""
+
+    model_name = "test-hash"
+    lexicon = {"snow": "neve", "roof": "tetto", "collapse": "crollo"}  # noqa: RUF012
+
+    def encode(self, texts):
+        out = np.zeros((len(texts), 256), dtype="float32")
+        for i, t in enumerate(texts):
+            for w in re.findall(r"\w+", t.lower()):
+                out[i, hash(self.lexicon.get(w, w)) % 256] += 1
+        return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+
+
+class OverlapReranker:
+    model_name = "test-overlap"
+
+    def score(self, query, texts):
+        words = {
+            HashEmbedder.lexicon.get(w, w) for w in re.findall(r"\w+", query.lower())
+        }
+        return [float(sum(w in t.lower() for w in words)) for t in texts]
+
+
+class FakeOllama:
+    """Returns one valid quote, one invented quote and a wrong status for Zurich."""
+
+    def __init__(self):
+        self.messages = None
+
+    def chat(self, model, messages, schema, options):
+        self.messages = messages
+        ids = re.findall(r"\[chunk_id: ([^\]]+)\]", messages[1]["content"])
+        z = next(i for i in ids if i.startswith("zurich"))
+        a = next(i for i in ids if i.startswith("allianz"))
+        body = {
+            "documents": [
+                {
+                    "doc_id": "zurich_impresa_cga",
+                    "answer": "Covered.",
+                    "status": "covered_in_base_terms",
+                    "points": [
+                        {
+                            "statement": "invented",
+                            "chunk_id": z,
+                            "quote": "questa frase non esiste nel contratto",
+                        }
+                    ],
+                },
+                {
+                    "doc_id": "allianz_impresa_sicura_2026",
+                    "answer": "Optional add-on.",
+                    "status": "optional_add_on",
+                    "points": [
+                        {
+                            "statement": "snow overload",
+                            "chunk_id": a,
+                            "quote": "QUOTE_A",
+                        }
+                    ],
+                },
+            ],
+            "comparison": "Both need the schedule.",
+        }
+        self.quote_chunk = a
+        return {
+            "message": {"content": json.dumps(body)},
+            "eval_count": 10,
+            "prompt_eval_count": 100,
+        }
+
+
+@pytest.fixture(scope="module")
+def service():
+    s = Service(ROOT / "data" / "document_registry.json")
+    return s
+
+
+def test_locate_is_whitespace_insensitive_and_exact():
+    text = "Sono esclusi i danni\n causati da  sovraccarico neve; altro"
+    span = locate(text, "causati da sovraccarico neve")
+    assert text[span[0] : span[1]].split() == ["causati", "da", "sovraccarico", "neve"]
+    assert locate(text, "neve sul tetto della casa") is None
+
+
+def test_neural_ranker_finds_snow_articles(service):
+    ranker = NeuralRanker(HashEmbedder(), OverlapReranker())
+    cands, debug = ranker.candidates(
+        service.corpus, ["zurich_impresa_cga", "allianz_impresa_sicura_2026"], Q
+    )
+    assert any(
+        "neve" in u.heading.lower() for u in cands["allianz_impresa_sicura_2026"]
+    )
+    assert (
+        all(len(v) == 3 for v in cands.values())
+        and debug["zurich_impresa_cga"][0]["article"]
+    )
+
+
+def test_max_mode_checks_quotes_and_flags_conflicts(service, monkeypatch):
+    fake = FakeOllama()
+    writer = AnswerWriter(client=fake)
+    real_chat = fake.chat
+
+    def chat(model, messages, schema, options):
+        reply = real_chat(model, messages, schema, options)
+        chunk = service.corpus.documents["allianz_impresa_sicura_2026"].chunks[
+            fake.quote_chunk
+        ]
+        body = json.loads(reply["message"]["content"])
+        body["documents"][1]["points"][0]["quote"] = " ".join(chunk.text.split()[:12])
+        reply["message"]["content"] = json.dumps(body)
+        return reply
+
+    fake.chat = chat
+    service.enable_max(NeuralRanker(HashEmbedder(), OverlapReranker()), writer)
+    try:
+        r = service.analyze(Q, DOCS, mode="max")
+        fast = service.analyze(Q, DOCS)
+    finally:
+        service.enable_max(None, None)
+    ans = r["review_supplement"]["model_answer"]
+    z, a = ans["documents"]
+    assert z["points"] == [] and z["rejected_points"] and not z["supported"]
+    assert a["points"][0]["verified"] and a["supported"]
+    chunk = service.corpus.documents["allianz_impresa_sicura_2026"].chunks[
+        a["points"][0]["source"]["chunk_id"]
+    ]
+    s = a["points"][0]["source"]
+    assert chunk.text[s["start"] : s["end"]] == s["quote"]
+    assert any(
+        c["doc_id"] == "zurich_impresa_cga"
+        and c["model_status"] == "covered_in_base_terms"
+        for c in ans["conflicts"]
+    )
+    assert (
+        r["facts"] == fast["facts"] and r["comparisons"] == fast["comparisons"]
+    )  # frozen output untouched
+    md, page = to_markdown(r["report"]), to_html(r["report"])
+    assert (
+        "Answer (model-written" in md
+        and "quotes checked" in page
+        and "invented" not in md
+    )
+    assert r["timing"]["ranking_seconds"] >= 0 and "answer_seconds" in r["timing"]
+
+
+def test_max_mode_requires_enabling(service):
+    from navisio.service import ServiceError
+
+    with pytest.raises(ServiceError, match="max mode"):
+        service.analyze(Q, DOCS, mode="max")
+
+
+def test_verify_rejects_chunk_from_another_document(service):
+    found = {
+        "documents": [{"doc_id": "zurich_impresa_cga", "status": "provision_found"}]
+    }
+    cid = next(iter(service.corpus.documents["allianz_impresa_sicura_2026"].chunks))
+    text = service.corpus.documents["allianz_impresa_sicura_2026"].chunks[cid].text
+    raw = {
+        "documents": [
+            {
+                "doc_id": "zurich_impresa_cga",
+                "answer": "x",
+                "status": "conditional",
+                "points": [{"statement": "s", "chunk_id": cid, "quote": text[:60]}],
+            }
+        ]
+    }
+    out = verify(
+        raw, found, {cid: ("allianz_impresa_sicura_2026", text)}, service.corpus
+    )
+    assert out["rejected_points"] == 1 and out["documents"][0]["points"] == []
+
+
+def test_run_max_eval_script_end_to_end(tmp_path, monkeypatch):
+    """The evaluation script with stand-in models: outputs, timings and summary are written."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_max_eval", ROOT / "scripts" / "run_max_eval.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "STEmbedder", lambda *a, **k: HashEmbedder())
+    monkeypatch.setattr(mod, "STReranker", lambda *a, **k: OverlapReranker())
+
+    class Writer(AnswerWriter):
+        def __init__(self, *a, **k):
+            super().__init__(client=FakeOllama())
+
+    monkeypatch.setattr(mod, "AnswerWriter", Writer)
+    out = tmp_path / "max"
+    assert (
+        mod.main(
+            ["--out", str(out), "--device", "cpu", "--only", "BIZ-HO-04", "BIZ-HC-06"]
+        )
+        == 0
+    )
+    lines = (out / "all_results.jsonl").read_text().splitlines()
+    assert (
+        len(lines) == 2
+        and json.loads(lines[0])["max"]["review_supplement"]["model_answer"]
+    )
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["questions"] == 2 and summary["rejected_points"] >= 2
+    assert (out / "timings.csv").read_text().count("\n") == 3 and (
+        out / "reports" / "BIZ-HO-04.html"
+    ).exists()

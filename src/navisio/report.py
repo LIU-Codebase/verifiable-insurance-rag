@@ -199,6 +199,29 @@ def build(result: dict) -> dict:
                 "heading": e["heading_path"] if e else None,
             }
         )
+    answer = review.get("model_answer") or None
+    model_rows = []
+    if answer and not answer.get("error"):
+        names_by_id = {d["doc_id"]: n for d, n in zip(docs, names)}
+        for d in answer["documents"]:
+            model_rows.append(
+                {
+                    "document": names_by_id.get(d["doc_id"], d["doc_id"]),
+                    "status": d["status"].replace("_", " "),
+                    "answer": d["answer"],
+                    "supported": d["supported"],
+                    "points": [
+                        {
+                            "statement": p["statement"],
+                            "quote": _clean(p["source"]["quote"], 300),
+                            "pages": p["source"]["pages"],
+                            "chunk_id": p["source"]["chunk_id"],
+                        }
+                        for p in d["points"]
+                    ],
+                }
+            )
+        summary = [f"{r['document']}: {r['answer']}" for r in model_rows] + summary
     if not summary:
         summary.append(
             "No governing article or structured comparison was established for this question."
@@ -208,6 +231,15 @@ def build(result: dict) -> dict:
         "question": result["question"],
         "documents": names,
         "summary": summary,
+        "model_answer": {
+            "model": answer.get("model"),
+            "documents": model_rows,
+            "comparison": answer.get("comparison"),
+            "conflicts": answer.get("conflicts", []),
+            "rejected_points": answer.get("rejected_points", 0),
+        }
+        if model_rows
+        else None,
         "provisions_table": provisions_table if governing else None,
         "comparison_table": comparison_table if comparison_table["rows"] else None,
         "calculations": calculations,
@@ -245,6 +277,27 @@ def to_markdown(r: dict) -> str:
         "## Summary",
         "",
     ] + [f"- {s}" for s in r["summary"]]
+    if r.get("model_answer"):
+        m = r["model_answer"]
+        lines += [
+            "",
+            f"## Answer (model-written by {m['model']}; every quote checked against the source)",
+            "",
+        ]
+        for d in m["documents"]:
+            flag = "" if d["supported"] else " (no verified support)"
+            lines.append(f"**{d['document']} — {d['status']}**{flag}: {d['answer']}")
+            lines += [
+                f"- {p['statement']} — “{p['quote']}” (p. {', '.join(map(str, p['pages']))})"
+                for p in d["points"]
+            ]
+            lines.append("")
+        lines += [
+            f"- Conflict: {c['doc_id']} model says {c['model_status']}, structure says {c['structural_status']}"
+            for c in m["conflicts"]
+        ]
+        if m.get("comparison"):
+            lines.append(f"**Comparison:** {m['comparison']}")
     if r["provisions_table"]:
         lines += ["", "## Governing provisions (review)", ""] + _md_table(
             r["provisions_table"]
@@ -301,6 +354,27 @@ def to_html(r: dict) -> str:
         + "".join(f"<li>{e(s)}</li>" for s in r["summary"])
         + "</ul>",
     ]
+    if r.get("model_answer"):
+        m = r["model_answer"]
+        block = [
+            f"<h2>Answer<span class='tag'>model-written, quotes checked</span></h2><p class='review'>Model: {e(str(m['model']))}; points whose quote did not match the source were removed ({m['rejected_points']}).</p>"
+        ]
+        for d in m["documents"]:
+            block.append(
+                f"<h3>{e(d['document'])} — {e(d['status'])}{'' if d['supported'] else ' (no verified support)'}</h3><p>{e(d['answer'])}</p><ul>"
+                + "".join(
+                    f"<li>{e(p['statement'])} — <em>“{e(p['quote'])}”</em> (p. {e(', '.join(map(str, p['pages'])))})</li>"
+                    for p in d["points"]
+                )
+                + "</ul>"
+            )
+        block += [
+            f"<p class='review'>Conflict: {e(c['doc_id'])} model says {e(c['model_status'])}, document structure says {e(c['structural_status'])}.</p>"
+            for c in m["conflicts"]
+        ]
+        if m.get("comparison"):
+            block.append(f"<p><strong>Comparison:</strong> {e(m['comparison'])}</p>")
+        parts.append("".join(block))
     if r["provisions_table"]:
         parts.append(
             "<h2>Governing provisions<span class='tag'>review</span></h2>"
