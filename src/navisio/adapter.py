@@ -85,7 +85,9 @@ def validate_provenance(
         warnings.append(f"{where}: incomplete block/page provenance for {segment.id}")
 
 
-def upstream_rows(entry: dict, where: str, registry: Path, digest, warnings) -> dict | None:
+def upstream_rows(
+    entry: dict, where: str, registry: Path, digest, warnings
+) -> dict | None:
     """Rows from a knowledge-base pipeline source, or None for fixture files.
 
     A registry entry may replace ``segments``/``chunks`` with ``source``:
@@ -121,6 +123,8 @@ def upstream_rows(entry: dict, where: str, registry: Path, digest, warnings) -> 
             raise DataError(f"{where}: unknown source kind {kind!r}")
     except upstream.UpstreamError as exc:
         raise DataError(str(exc)) from exc
+    segments, notes = upstream.drop_empty_containers(segments, chunks, upstream_id)
+    warnings.extend(notes)
     expected = entry.get("upstream_doc_id")
     if expected is not None and expected != upstream_id:
         raise DataError(f"{where}: upstream doc_id {upstream_id} != {expected}")

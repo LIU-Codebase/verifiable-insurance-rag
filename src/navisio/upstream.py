@@ -179,3 +179,39 @@ def kb_sqlite_rows(db_dir: Path, document: str) -> tuple[str, list, list, list[s
             " the whole segment (the database stores positions per segment only)"
         )
     return doc_id, segments, chunks, warnings
+
+
+def drop_empty_containers(
+    segments: list, chunks: list, doc_id: str
+) -> tuple[list, list[str]]:
+    """Remove structural segments with no text, blocks, pages or chunks; re-parent their children.
+
+    The pipeline can emit an empty grouping node (e.g. a ``preamble`` group). Pages are never invented:
+    the node is dropped and its children move up one level.
+    """
+    used = {c.get("logical_segment_id") for c in chunks if isinstance(c, dict)}
+    empty = {
+        s["id"]: s.get("parent")
+        for s in segments
+        if isinstance(s, dict)
+        and not s.get("pages")
+        and not (s.get("text") or "").strip()
+        and not s.get("source_block_ids")
+        and s.get("id") not in used
+    }
+    if not empty:
+        return segments, []
+
+    def up(parent):
+        while parent in empty:
+            parent = empty[parent]
+        return parent
+
+    kept = [
+        {**s, "parent": up(s.get("parent"))}
+        for s in segments
+        if s.get("id") not in empty
+    ]
+    return kept, [
+        f"{doc_id}: dropped {len(empty)} empty structural segment(s) without pages: {sorted(empty)[:5]}"
+    ]

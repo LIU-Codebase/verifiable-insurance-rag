@@ -21,9 +21,9 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .service import API_VERSION, Service, ServiceError
@@ -171,6 +171,9 @@ class AnalyzeResponse(Open):
     corpus_revision: str
     settings: dict[str, Any]
     seconds: float
+    report: dict[str, Any] = Field(
+        description="Summary lines and side-by-side tables (see navisio.report)"
+    )
 
 
 class Chunk(BaseModel):
@@ -242,6 +245,79 @@ def create_app(
             )
         except ServiceError as exc:
             fail(exc)
+
+    @app.post("/api/v1/report", response_class=HTMLResponse)
+    def report(request: AnalyzeRequest, format: Literal["html", "md"] = "html"):
+        """The same analysis as /analyze, rendered as an HTML page or Markdown."""
+        from .report import to_html, to_markdown
+
+        try:
+            result = service.analyze(
+                request.question,
+                request.documents,
+                top_k=request.top_k,
+                expansion_depth=request.expansion_depth,
+                include_supplement=request.include_supplement,
+            )
+        except ServiceError as exc:
+            fail(exc)
+        if format == "md":
+            return PlainTextResponse(
+                to_markdown(result["report"]), media_type="text/markdown"
+            )
+        return HTMLResponse(to_html(result["report"]))
+
+    @app.post("/api/v1/documents", response_model=dict)
+    def add_document(
+        file: UploadFile = File(..., description="Policy PDF or Parsing parser JSON"),  # noqa: B008 - FastAPI idiom
+        insurer: str = Form(...),
+        product: str = Form(...),
+        edition: str = Form(...),
+        doc_id: str | None = Form(None),
+        parser: Literal["pymupdf", "full"] = Form("pymupdf"),
+    ):
+        """Run the knowledge-base pipeline on an uploaded document and register it.
+
+        Enabled only when NAVISIO_ALLOW_INGEST=1 and NAVISIO_PARSING_DIR points to a Parsing checkout.
+        """
+        import tempfile
+
+        from .ingest import IngestError, ingest
+
+        if os.environ.get("NAVISIO_ALLOW_INGEST") != "1":
+            raise HTTPException(
+                status_code=403,
+                detail="Document upload is disabled (set NAVISIO_ALLOW_INGEST=1)",
+            )
+        parsing = os.environ.get("NAVISIO_PARSING_DIR")
+        if not parsing:
+            raise HTTPException(
+                status_code=500, detail="NAVISIO_PARSING_DIR is not set"
+            )
+        name = Path(file.filename or "upload").name
+        if Path(name).suffix.lower() not in (".pdf", ".json"):
+            raise HTTPException(
+                status_code=422, detail="Upload a .pdf or a parser .json"
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            path.write_bytes(file.file.read())
+            try:
+                with service._lock:
+                    result = ingest(
+                        path,
+                        Path(parsing),
+                        service.registry,
+                        insurer=insurer,
+                        product=product,
+                        edition=edition,
+                        doc_id=doc_id,
+                        parser=parser,
+                    )
+                    service.reload()
+            except IngestError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return result
 
     @app.get("/api/v1/documents/{doc_id}/chunks/{chunk_id:path}", response_model=Chunk)
     def chunk(doc_id: str, chunk_id: str):

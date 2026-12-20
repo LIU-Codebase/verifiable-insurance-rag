@@ -1,0 +1,37 @@
+{
+  "doc_id": "Generali-Immagina_Adesso-SET_INFORMATIVO-29a54c",
+  "carrier": null,
+  "profile": "product profile generali_immagina_adesso.yaml",
+  "state": "safe",
+  "reasons": [],
+  "parsing_state": null,
+  "segments": 564,
+  "types": {
+    "preamble": 26,
+    "table": 188,
+    "glossary": 5,
+    "definition": 10,
+    "section": 8,
+    "coverage": 35,
+    "question": 55,
+    "article": 209,
+    "summary_table": 1,
+    "aspect": 7,
+    "clause": 19,
+    "subheading": 1
+  },
+  "review_segments": 2,
+  "body_start_page": 26,
+  "parser_repairs": {},
+  "signals": {
+    "units": 228,
+    "gaps": 0,
+    "empty": 0,
+    "review": 2,
+    "segments": 564,
+    "gap_share": 0.0,
+    "empty_share": 0.0,
+    "review_share": 0.0035460992907801418,
+    "loose_share": 0.0
+  }
+}

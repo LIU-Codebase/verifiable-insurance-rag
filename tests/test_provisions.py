@@ -158,3 +158,12 @@ def test_wind_carried_objects_are_not_goods_in_transit(corpus):
         )
     )["allianz_impresa_sicura_2026"]
     assert not any("vento" in e["source"]["quote"] for e in a["exclusions"])
+
+
+def test_plural_letters_are_parsed():
+    from navisio.supplement.provisions import derogation
+
+    d = derogation(
+        'A parziale deroga di quanto disposto dall\'articolo 2.5 - "Le esclusioni", lettere b) e c), della Sezione'
+    )
+    assert d["letters"] == ["b", "c"]

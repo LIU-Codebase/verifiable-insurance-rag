@@ -33,7 +33,7 @@ from ..engine import evidence_key
 from .glossary import concepts
 
 OPEN_BLOCK = re.compile(
-    r"GARANZIE AGGIUNTIVE OPZIONALI"
+    r"GARANZIE AGGIUNTIVE OPZIONALI|\(SEZIONE ACCESSORIA\)"
     r"|sempreché siano state richiamate nella Scheda di Polizza"
     r"|(?:valid[ei]|operanti|operante)[^.()\n]{0,40} solo se (?:espressamente )?richiamat[ae] (?:in|nella) Scheda di Polizza",
     re.IGNORECASE,
@@ -43,7 +43,7 @@ CLOSE_BLOCK = re.compile(
     r"CONDIZIONI DI OPERATIVIT|NORME IN CASO DI SINISTRO|NORME CHE REGOLANO"
 )
 HEADING_OPTIONAL = re.compile(
-    r"operant[ei] solo se (?:espressamente )?richiamat|opzional|solo se acquistat|facoltativ",
+    r"operant[ei] solo se (?:espressamente )?richiamat|opzional|solo se acquistat|facoltativ|sezione accessoria",
     re.IGNORECASE,
 )
 DEPENDENCY = re.compile(
@@ -62,7 +62,8 @@ DEROGATED_ART = re.compile(
     r"\b(?:articolo|art\.|punto|paragrafo)\s*(?P<art>\d+(?:\.\d+)*)", re.IGNORECASE
 )
 DEROGATED_LETTER = re.compile(
-    r"\b(?:lettera|lett\.|comma)\s+(?P<letter>[a-z])\)?(?![a-z])", re.IGNORECASE
+    r"\b(?:lettere|lettera|lett\.|commi|comma)\s+(?P<letter>[a-z])\)?(?![a-z])|(?<=\) e )(?P<more>[a-z])\)",
+    re.IGNORECASE,
 )
 LETTER_MARK = re.compile(r"(?:^|\n|[.;:]\s|\s)(?P<letter>[a-z])\)\s")
 
@@ -77,7 +78,10 @@ def derogation(text: str) -> dict | None:
     art = DEROGATED_ART.search(window)
     if not art:
         return None
-    letters = [m["letter"].lower() for m in DEROGATED_LETTER.finditer(window[:200])]
+    letters = [
+        (m["letter"] or m["more"]).lower()
+        for m in DEROGATED_LETTER.finditer(window[:200])
+    ]
     return {
         "article": art["art"],
         "letter": letters[0] if len(letters) == 1 else None,
@@ -204,6 +208,21 @@ def _units(doc) -> list[Unit]:
     return _UNITS[doc]
 
 
+ANCESTOR_NUMBER = re.compile(r"^(?:Art\.\s*)?(\d+(?:\.\d+)*)\b")
+
+
+def _owner(path: str, units: list) -> "Unit | None":
+    """The most recent unit whose number is the deepest numbered ancestor in ``path``."""
+    for part in reversed(path.split(" > ")[:-1]):
+        m = ANCESTOR_NUMBER.match(part.strip())
+        if m:
+            for u in reversed(units):
+                if u.number == m.group(1):
+                    return u
+            return None
+    return None
+
+
 def _build_units(doc) -> list[Unit]:
     """Articles, clauses and inline-headed provisions in reading order, with activation context."""
     chunks_by_seg: dict[str, list] = {}
@@ -213,21 +232,47 @@ def _build_units(doc) -> list[Unit]:
     optional_reason = None
     pending_note = None
     order = 0
+    root = None
     for seg in doc.segments.values():
-        if seg.role == "part":
-            optional_reason, pending_note = None, None
         chunks = chunks_by_seg.get(seg.id, [])
         path = chunks[0].heading_path if chunks else ""
+        new_root = path.split(" > ")[0] if path else root
+        if seg.role == "part" or new_root != root:
+            optional_reason, pending_note = (
+                None,
+                None,
+            )  # a new section closes any open block
+        root = new_root
         heading = path.split(" > ")[-1] if path else ""
         for number, head, offset, text in _pieces(seg, heading):
             order += 1
+            if not number and chunks and text.strip() and offset == 0:
+                # An unnumbered segment under a numbered article (e.g. split at a page break by a running
+                # header) continues that article: merge it instead of losing it.
+                owner = _owner(path, units)
+                if owner is not None:
+                    owner.text += "\n" + text
+                    owner.chunks = owner.chunks + [
+                        c for c in chunks if c not in owner.chunks
+                    ]
             if number and chunks and text.strip():
                 reason = None
                 for ancestor in path.split(" > ")[:-1]:
                     if HEADING_OPTIONAL.search(ancestor):
                         reason = _strip(ancestor)
+                        if "accessori" in ancestor.lower():
+                            optional_reason = (
+                                reason  # an accessory-section heading opens a block
+                            )
                 if reason is None and optional_reason:
                     reason = optional_reason
+                head_open = OPEN_BLOCK.search(text[:250])
+                if (
+                    reason is None
+                    and head_open
+                    and not CLOSE_BLOCK.search(text[head_open.end() : 250])
+                ):
+                    reason = _strip(text[head_open.start() : head_open.start() + 160])
                 sub_path = (
                     path
                     if offset == 0
@@ -252,7 +297,7 @@ def _build_units(doc) -> list[Unit]:
                     )
                 )
             pending_note = None
-            tail = text[-700:]
+            tail = text
             opens = list(OPEN_BLOCK.finditer(tail))
             closes = list(CLOSE_BLOCK.finditer(tail))
             last_open = opens[-1].start() if opens else -1
@@ -343,6 +388,37 @@ def _sentence_around(text: str, pos: int, limit: int = 260) -> tuple[int, int]:
     while end > start and text[end - 1].isspace():
         end -= 1
     return start, end
+
+
+CONDITION = re.compile(
+    r"a(?:lla)? condizione che|purch[ée]|solo se|soltanto se|in regola con|sono esclus|è esclus|restano esclus|non (?:sono|è) (?:indennizzabil|compres)"
+    r"|perdita totale o parziale|perdita del diritto|decadenza|senza il (?:preventivo )?consenso|astenendosi|deve (?:comunicare|avvisare|dare)"
+    r"|devono comunicare|ha (?:la )?facoltà di recedere|può recedere|potrà recedere|non risponde|limite di indennizzo|scoperto|franchigia",
+    re.IGNORECASE,
+)
+
+
+def _conditions(unit: Unit, skip: tuple[int, int] | None, cap: int = 4):
+    """Sentences stating conditions, exclusions, consequences or limits, in reading order."""
+    out, seen = [], set()
+    for m in CONDITION.finditer(unit.text):
+        s, e = _sentence_around(unit.text, m.start(), limit=320)
+        if (s, e) in seen or (skip and s < skip[1] and e > skip[0]):
+            continue
+        seen.add((s, e))
+        q = _quote(unit.chunks, None, unit.text, s, e)
+        if q and len(q["quote"]) > 25:
+            out.append({"cue": _strip(m.group(0)).lower(), "source": q})
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _span_in(unit: Unit, q: dict | None) -> tuple[int, int] | None:
+    if not q:
+        return None
+    i = unit.text.find(q["quote"])
+    return (i, i + len(q["quote"])) if i >= 0 else None
 
 
 def _figures(unit: Unit, cap: int = 4):
@@ -441,7 +517,10 @@ def _score(units: list[Unit], terms, question: str = "") -> list[tuple[float, Un
             s += w * idf * (4.0 * h + 2.0 * r + 0.4 * min(_hits(t, u.text), 3))
         if not heading_concepts:
             continue
-        s *= 1 + 0.5 * (len(heading_concepts) - 1)
+        body_only = {
+            c for c, t, _, _ in focus if c not in heading_concepts and _hits(t, u.text)
+        }
+        s *= 1 + 0.5 * (len(heading_concepts) - 1) + 0.25 * len(body_only)
         if any(c in home and u.section not in home[c] for c in heading_concepts):
             s *= 0.35
         if (
@@ -515,8 +594,9 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
                     ),
                     "derogates": m,
                     "concepts": sorted(_heading_concepts(u.heading, terms)),
-                    "opening": _first_sentence(u),
+                    "opening": (opening := _first_sentence(u)),
                     "figures": _figures(u),
+                    "conditions": _conditions(u, _span_in(u, opening)),
                 }
             )
         exclusions = []

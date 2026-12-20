@@ -86,10 +86,41 @@ Processing time (this workspace, 10 development questions, 1 warm-up + 3 paired 
 with the full review supplement 0.67 s per question. Not comparable with the 19 Dec i7-12700H figures (different
 machine).
 
-## 4. Accuracy evaluation (summary)
+## 4. End to end: add a document, compare, get a report
 
-An AI-written answer key with exact Italian quotes (138 quotes, all verified against the PDFs) for 25 questions:
-10 development, 7 held-out A, 8 held-out B. Held-out B was written before the engine was run on it and after the
+```bash
+# 1. add a policy (runs the Parsing pipeline, copies its output to data/upstream/, registers and validates)
+.venv/bin/navisio-ingest path/to/policy.pdf --parsing ../Parsing \
+    --insurer "Generali Italia S.p.A." --product "Immagina Adesso - Modulo Casa" --edition "28.06.2025" --doc-id generali_casa
+#    --parser pymupdf (default, offline CPU) or --parser full (Docling + model rules, team GPU environment);
+#    a parser .json from main.py can be given instead of a PDF; on any error the registry is left unchanged.
+
+# 2. compare and write a report (HTML page, Markdown or JSON)
+.venv/bin/navisio-report --registry data/kb_registry.json \
+    --documents zurich_impresa_2023 allianz_impresa_sicura_2026 generali_casa \
+    --question "Is accidental breakage of glass covered?" --out report.html
+```
+
+API: `POST /api/v1/documents` (multipart upload; enabled only with `NAVISIO_ALLOW_INGEST=1` and
+`NAVISIO_PARSING_DIR`), then `POST /api/v1/report` (HTML, or `?format=md`). `/api/v1/analyze` also returns
+`report`: summary lines and tables as data for the front end.
+
+The report has: a short summary per document; a side-by-side table (status in the general terms, governing
+article, activation, exclusions named, key figures, conditions and limits, opening wording, each with pages);
+the structured comparisons table; conditional calculations; candidate wording; established facts with sources;
+limitations. Tested live: upload of a PDF and of a parser JSON, then a three-insurer report (Zurich, Allianz,
+Generali). `data/upstream/generali_immagina_adesso_casa_2025/` is that Generali test document (parser JSON from
+the Parsing repository's examples; its PDF is not in this repository).
+
+Generalisation notes from Generali: optional parts are marked "(SEZIONE ACCESSORIA)" in headings, now read as
+optional blocks; the loader drops empty structural segments without pages (never inventing pages) and merges
+unnumbered page-break continuations into their article. Other insurers may mark optional cover in ways not yet
+recognised; the layer then says "no activation condition detected" rather than guessing.
+
+## 5. Accuracy evaluation (summary)
+
+An AI-written answer key with exact Italian quotes (154 quotes, all verified against the PDFs) for 31 questions:
+10 development, 7 held-out A, 8 held-out B, 6 held-out C. Held-out B was written before the engine was run on it and after the
 code was frozen. Scores: correct 1, partial 0.5, missing 0.
 
 | Set | Frozen MVP | 19 Dec combined | With provision layer |
@@ -97,10 +128,11 @@ code was frozen. Scores: correct 1, partial 0.5, missing 0.
 | Development (50 requirements) | 41.0% | 63.0% | **81.0%** |
 | Held-out A (26; seen while fixing) | 1.9% | 1.9% | 69.2% |
 | **Held-out B (25; blind)** | 0.0% | n/a | **62.0%** |
+| **Held-out C (15; blind, after the end-to-end and condition-sentence changes)** | 6.7% | n/a | **60.0%** |
 
-Precision: none of the 72 distinct valued claims of the deterministic engine contradicts the contract. Of 69
-provision-layer statements, 3 were wrong or misleading (1 on dev, 2 on held-out B); the three causes are fixed
-and covered by tests (the held-out B fixes were made after its evaluation).
+Precision: none of the 72 distinct valued claims of the deterministic engine contradicts the contract. Of 91
+provision-layer statements, 5 were wrong or misleading (dev 1, held-out B 2, held-out C 2); four causes are fixed
+with tests after the respective evaluation, one (product "contaminazione" read as pollution) is documented.
 
 Limits: one AI annotator, no insurance professional; small question sets; the key and judgements are kept
 outside this repository (see `AGENTS.md`) and delivered separately. The supplement remains review-only

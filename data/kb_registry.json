@@ -3,13 +3,18 @@
   "documents": [
     {
       "doc_id": "zurich_impresa_cga",
-      "aliases": ["zurich_impresa_2023"],
+      "aliases": [
+        "zurich_impresa_2023"
+      ],
       "insurer": "Zurich Insurance plc",
       "product": "Zurich Impresa",
       "edition": "03/2023",
       "variant": "Versione Rischi Nominati",
       "language": "it",
-      "source": {"kind": "main_output", "path": "data/upstream/zurich_impresa_2023"},
+      "source": {
+        "kind": "main_output",
+        "path": "data/upstream/zurich_impresa_2023"
+      },
       "upstream_doc_id": "zurich_impresa_2023",
       "pdf": "data/policies/zurich_impresa_2023.pdf"
     },
@@ -20,9 +25,27 @@
       "edition": "04/07/2026",
       "variant": "Edizione 452",
       "language": "it",
-      "source": {"kind": "main_output", "path": "data/upstream/allianz_impresa_sicura_2026"},
+      "source": {
+        "kind": "main_output",
+        "path": "data/upstream/allianz_impresa_sicura_2026"
+      },
       "upstream_doc_id": "allianz_impresa_sicura_2026",
       "pdf": "data/policies/allianz_impresa_sicura_2026.pdf"
+    },
+    {
+      "doc_id": "generali_immagina_adesso_casa_2025",
+      "aliases": [
+        "generali"
+      ],
+      "insurer": "Generali Italia S.p.A.",
+      "product": "Immagina Adesso - Modulo Casa",
+      "edition": "28.06.2025",
+      "language": "it",
+      "source": {
+        "kind": "main_output",
+        "path": "data/upstream/generali_immagina_adesso_casa_2025"
+      },
+      "upstream_doc_id": "Generali-Immagina_Adesso-SET_INFORMATIVO-29a54c"
     }
   ]
 }

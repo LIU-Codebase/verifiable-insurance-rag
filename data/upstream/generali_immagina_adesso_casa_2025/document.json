@@ -1,0 +1,13 @@
+{
+  "doc_id": "Generali-Immagina_Adesso-SET_INFORMATIVO-29a54c",
+  "carrier": null,
+  "parser": "pymupdf",
+  "mode": "rules",
+  "n_pages": 140,
+  "state": "safe",
+  "reasons": [],
+  "seconds": {
+    "segmentation": 0.03,
+    "embedding": 0.1
+  }
+}

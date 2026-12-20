@@ -96,3 +96,25 @@ def test_openapi_schema_is_published(client):
     schema = client.get("/openapi.json").json()
     assert "/api/v1/analyze" in schema["paths"]
     assert "AnalyzeResponse" in schema["components"]["schemas"]
+
+
+def test_report_endpoint_returns_html_and_markdown(client):
+    payload = {"question": Q04, "documents": DOCS}
+    page = client.post("/api/v1/report", json=payload)
+    assert (
+        page.status_code == 200
+        and "text/html" in page.headers["content-type"]
+        and "<table>" in page.text
+    )
+    md = client.post("/api/v1/report?format=md", json=payload)
+    assert md.status_code == 200 and md.text.startswith("# Policy comparison")
+
+
+def test_document_upload_is_disabled_by_default(client, monkeypatch):
+    monkeypatch.delenv("NAVISIO_ALLOW_INGEST", raising=False)
+    r = client.post(
+        "/api/v1/documents",
+        files={"file": ("p.pdf", b"%PDF-1.4")},
+        data={"insurer": "X", "product": "Y", "edition": "Z"},
+    )
+    assert r.status_code == 403

@@ -53,6 +53,10 @@ class Service:
     def __init__(self, registry: Path | str = "data/document_registry.json"):
         self.registry = Path(registry)
         self._lock = threading.Lock()
+        self.reload()
+
+    def reload(self) -> None:
+        """Re-read the registry (after a document was added)."""
         self.corpus: Corpus = load_registry(self.registry)
         entries = json.loads(self.registry.read_text(encoding="utf-8"))["documents"]
         base = self.registry.resolve().parent.parent
@@ -167,7 +171,7 @@ class Service:
             report += calculations + ("\n" + extra["markdown"] if extra else "")
             if governing:
                 report += "\n" + provisions.markdown(governing)
-        return {
+        out = {
             "api_version": API_VERSION,
             "question": question,
             "documents": [d for d in self.documents() if d["doc_id"] in doc_ids],
@@ -188,3 +192,7 @@ class Service:
             },
             "seconds": round(perf_counter() - start, 4),
         }
+        from .report import build
+
+        out["report"] = build(out)
+        return out
