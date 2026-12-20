@@ -1,24 +1,26 @@
 """Run the 37 evaluation questions in fast mode and in max-performance mode; collect answers and timings.
 
-    python scripts/run_max_eval.py --device cuda                      # Colab T4: BGE-M3 + reranker + Qwen 14B
-    python scripts/run_max_eval.py --device cuda --llm qwen2.5:32b-instruct-q4_K_M   # 40-48 GB GPU
-    python scripts/run_max_eval.py --device cpu --skip-llm            # ranking only, no Ollama
+Two separate processes are recommended on a 16 GB GPU, so the LLM gets a GPU nothing else is using:
 
-Phases (so everything fits on a 16 GB GPU):
-1. fast mode (the CPU engine) for every question: baseline answers and timings;
-2. neural ranking for every question (embedder + reranker), then the models are freed;
-3. model answers through the local Ollama server, reusing phase-2 rankings.
+    python scripts/run_max_eval.py --phase rank --device cuda          # fast mode + BGE-M3 / reranker
+    python scripts/run_max_eval.py --phase answer --resume              # Qwen answers via Ollama
+
+    python scripts/run_max_eval.py --phase all --device cuda            # both in one process (big GPUs)
+    python scripts/run_max_eval.py --phase answer --llm qwen2.5:32b-instruct-q4_K_M --context 16384   # 40-48 GB
+
+--resume skips questions already in all_results.jsonl. A question whose model call keeps failing is recorded with
+its error and the run continues. Files are rewritten after every question, so a crash never loses finished work.
 
 Outputs in --out (default outputs/max_eval):
+  rankings.json       phase rank: fast-mode timings and neural rankings (input of phase answer)
   all_results.jsonl   one line per question: fast and max results (send this file back for scoring)
-  timings.csv         per-question seconds for each phase
-  summary.json        totals: verified/rejected quotes, conflicts, unsupported answers, models, GPU
+  timings.csv         per-question seconds: fast, ranking, answer
+  summary.json        totals: verified/rejected quotes, conflicts, unsupported answers, errors, models, GPU
   reports/<id>.html   the max-mode report per question (and .md)
 """
 
 import argparse
 import csv
-import gc
 import json
 import platform
 import sys
@@ -38,18 +40,30 @@ from navisio.neural.retrieval import (
 )
 from navisio.report import to_html, to_markdown
 from navisio.service import Service
+from navisio.supplement import provisions
 
 DOCS = ["zurich_impresa_2023", "allianz_impresa_sicura_2026"]
 
 
-class CachedRanker:
-    """Replays phase-2 rankings so phase 3 needs no embedding models in memory."""
+def unit_key(u) -> str:
+    return f"{u.seg_id}|{u.number}|{u.order}"
 
-    def __init__(self, cache: dict):
-        self.cache = cache
+
+class CachedRanker:
+    """Replays saved rankings (unit keys) so the answer phase needs no embedding model."""
+
+    def __init__(self, corpus, rankings: dict):
+        self.by_question = {r["question"]: r for r in rankings.values()}
+        self.units = {
+            d: {unit_key(u): u for u in provisions._units(corpus.documents[d])}
+            for d in corpus.documents
+        }
 
     def candidates(self, corpus, doc_ids, question, k=3):
-        return self.cache[question]
+        r = self.by_question[question]
+        return {
+            d: [self.units[d][key] for key in r["candidates"][d]] for d in doc_ids
+        }, r["debug"]
 
 
 def gpu_name() -> str | None:
@@ -61,10 +75,204 @@ def gpu_name() -> str | None:
         return None
 
 
+def load_questions(path, only):
+    with open(path, encoding="utf-8-sig") as fh:
+        questions = list(csv.DictReader(fh))
+    return [q for q in questions if not only or q["question_id"] in set(only)]
+
+
+def phase_rank(args, service, questions, out: Path) -> None:
+    doc_ids = [service.corpus.aliases[d] for d in DOCS]
+    print(f"[fast] {len(questions)} questions", flush=True)
+    service.analyze(questions[0]["question_en"], DOCS)  # warm-up
+    rankings = {}
+    for q in questions:
+        t = time.perf_counter()
+        service.analyze(q["question_en"], DOCS)
+        rankings[q["question_id"]] = {
+            "question": q["question_en"],
+            "split": q.get("split"),
+            "fast_seconds": round(time.perf_counter() - t, 3),
+        }
+    print(f"[rank] {args.embed} + {args.rerank} on {args.device}", flush=True)
+    t = time.perf_counter()
+    embedder = STEmbedder(args.embed, device=args.device)
+    reranker = (
+        None if args.rerank == "none" else STReranker(args.rerank, device=args.device)
+    )
+    ranker = NeuralRanker(embedder, reranker, cache_dir=out / "embedding_cache")
+    ranker.warm(service.corpus, doc_ids)
+    index_seconds = round(time.perf_counter() - t, 1)
+    for q in questions:
+        t = time.perf_counter()
+        cands, debug = ranker.candidates(service.corpus, doc_ids, q["question_en"])
+        r = rankings[q["question_id"]]
+        r["ranking_seconds"] = round(time.perf_counter() - t, 3)
+        r["candidates"] = {
+            d: [unit_key(u) for u in units] for d, units in cands.items()
+        }
+        r["debug"] = debug
+    meta = {
+        "embed": args.embed,
+        "rerank": args.rerank,
+        "device": args.device,
+        "gpu": gpu_name(),
+        "index_build_seconds": index_seconds,
+        "corpus_revision": service.corpus.revision,
+    }
+    (out / "rankings.json").write_text(
+        json.dumps({"meta": meta, "questions": rankings}, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+    print(
+        f"[rank] saved {len(rankings)} rankings to {out / 'rankings.json'}", flush=True
+    )
+
+
+def write_tables(out: Path, meta: dict, llm: str | None, llm_identity) -> dict:
+    text = (
+        (out / "all_results.jsonl").read_text(encoding="utf-8")
+        if (out / "all_results.jsonl").exists()
+        else ""
+    )
+    rows = [json.loads(line) for line in text.splitlines() if line]
+    stats = {
+        "verified_points": 0,
+        "rejected_points": 0,
+        "conflicts": 0,
+        "unsupported_answers": 0,
+        "errors": 0,
+    }
+    with open(out / "timings.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(
+            [
+                "question_id",
+                "split",
+                "fast_seconds",
+                "ranking_seconds",
+                "answer_seconds",
+                "max_total_seconds",
+                "error",
+            ]
+        )
+        for row in rows:
+            ans = (row["max"].get("review_supplement") or {}).get("model_answer") or {}
+            if ans.get("error"):
+                stats["errors"] += 1
+            else:
+                stats["verified_points"] += sum(
+                    len(d["points"]) for d in ans.get("documents", [])
+                )
+                stats["rejected_points"] += ans.get("rejected_points", 0)
+                stats["conflicts"] += len(ans.get("conflicts", []))
+                stats["unsupported_answers"] += sum(
+                    not d["supported"] for d in ans.get("documents", [])
+                )
+            w.writerow(
+                [
+                    row["question_id"],
+                    row["split"],
+                    row["fast_seconds"],
+                    row["ranking_seconds"],
+                    ans.get("seconds", 0) or 0,
+                    round(row["ranking_seconds"] + row["max_seconds_after_ranking"], 3),
+                    ans.get("error", ""),
+                ]
+            )
+    n = max(1, len(rows))
+    answered = [
+        r
+        for r in rows
+        if not (
+            (r["max"].get("review_supplement") or {}).get("model_answer") or {}
+        ).get("error")
+    ]
+    summary = {
+        "questions": len(rows),
+        **meta,
+        "llm": llm,
+        "llm_identity": llm_identity,
+        "python": platform.python_version(),
+        "mean_fast_seconds": round(sum(r["fast_seconds"] for r in rows) / n, 3),
+        "mean_ranking_seconds": round(sum(r["ranking_seconds"] for r in rows) / n, 3),
+        "mean_max_total_seconds_answered": round(
+            sum(r["ranking_seconds"] + r["max_seconds_after_ranking"] for r in answered)
+            / max(1, len(answered)),
+            3,
+        ),
+        **stats,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def phase_answer(args, service, questions, out: Path) -> None:
+    saved = json.loads((out / "rankings.json").read_text(encoding="utf-8"))
+    rankings, meta = saved["questions"], saved["meta"]
+    missing = [q["question_id"] for q in questions if q["question_id"] not in rankings]
+    if missing:
+        raise SystemExit(f"no ranking for {missing}: run --phase rank first")
+    results = out / "all_results.jsonl"
+    done = set()
+    if args.resume and results.exists():
+        done = {
+            json.loads(line)["question_id"]
+            for line in results.read_text(encoding="utf-8").splitlines()
+            if line
+        }
+    elif results.exists():
+        results.unlink()
+    writer, llm_identity = None, None
+    llm = None if args.skip_llm else args.llm
+    if llm:
+        writer = AnswerWriter(llm, base=args.ollama, context=args.context)
+        if hasattr(writer.client, "identity"):
+            llm_identity = writer.client.identity(
+                llm
+            )  # fails early if the model is not pulled
+    service.enable_max(CachedRanker(service.corpus, rankings), writer)
+    todo = [q for q in questions if q["question_id"] not in done]
+    print(
+        f"[answer] {len(todo)} to do, {len(done)} already done, model {llm}", flush=True
+    )
+    for i, q in enumerate(todo, 1):
+        qid, r0 = q["question_id"], rankings[q["question_id"]]
+        t = time.perf_counter()
+        r = service.analyze(q["question_en"], DOCS, mode="max")
+        row = {
+            "question_id": qid,
+            "split": q.get("split"),
+            "question": q["question_en"],
+            "fast_seconds": r0["fast_seconds"],
+            "ranking_seconds": r0["ranking_seconds"],
+            "max_seconds_after_ranking": round(time.perf_counter() - t, 3),
+            "max": r,
+            "fast": service.analyze(q["question_en"], DOCS),
+        }
+        (out / "reports" / f"{qid}.html").write_text(
+            to_html(r["report"]), encoding="utf-8"
+        )
+        (out / "reports" / f"{qid}.md").write_text(
+            to_markdown(r["report"]), encoding="utf-8"
+        )
+        with open(results, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        write_tables(out, meta, llm, llm_identity)
+        ans = (r.get("review_supplement") or {}).get("model_answer") or {}
+        if ans.get("error"):
+            status = f"ERROR after {ans.get('attempts')} attempts: {ans['error'][:120]}"
+        else:
+            status = f"answer {ans.get('seconds', '-')} s"
+        print(f"  {i}/{len(todo)} {qid}: {status}", flush=True)
+    print(json.dumps(write_tables(out, meta, llm, llm_identity), indent=2))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    ap.add_argument("--phase", choices=["all", "rank", "answer"], default="all")
     ap.add_argument("--registry", default=str(ROOT / "data" / "document_registry.json"))
     ap.add_argument(
         "--questions", default=str(ROOT / "eval" / "holdout" / "questions_all.csv")
@@ -79,178 +287,31 @@ def main(argv=None) -> int:
     ap.add_argument("--llm", default=LLM_MODEL, help="Ollama model tag")
     ap.add_argument("--ollama", default="http://127.0.0.1:11434")
     ap.add_argument(
-        "--context", type=int, default=12288, help="LLM context window (tokens)"
+        "--context",
+        type=int,
+        default=10240,
+        help="LLM context window in tokens (T4: 10240)",
     )
     ap.add_argument(
         "--device", default="cuda", help="cuda or cpu (embedding and reranking)"
     )
     ap.add_argument("--skip-llm", action="store_true")
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip questions already in all_results.jsonl",
+    )
     ap.add_argument("--only", nargs="*", help="question ids to run (default: all)")
     args = ap.parse_args(argv)
 
     out = Path(args.out)
     (out / "reports").mkdir(parents=True, exist_ok=True)
-    with open(args.questions, encoding="utf-8-sig") as fh:
-        questions = list(csv.DictReader(fh))
-    if args.only:
-        questions = [q for q in questions if q["question_id"] in set(args.only)]
+    questions = load_questions(args.questions, args.only)
     service = Service(args.registry)
-    rows = {
-        q["question_id"]: {
-            "question_id": q["question_id"],
-            "split": q.get("split"),
-            "question": q["question_en"],
-        }
-        for q in questions
-    }
-
-    print(f"[1/3] fast mode on {len(questions)} questions", flush=True)
-    for q in questions:
-        service.analyze(q["question_en"], DOCS)  # warm-up
-        break
-    for q in questions:
-        t = time.perf_counter()
-        r = service.analyze(q["question_en"], DOCS)
-        rows[q["question_id"]]["fast_seconds"] = round(time.perf_counter() - t, 3)
-        rows[q["question_id"]]["fast"] = r
-
-    print(
-        f"[2/3] neural ranking: {args.embed} + {args.rerank} on {args.device}",
-        flush=True,
-    )
-    t = time.perf_counter()
-    embedder = STEmbedder(args.embed, device=args.device)
-    reranker = (
-        None if args.rerank == "none" else STReranker(args.rerank, device=args.device)
-    )
-    ranker = NeuralRanker(embedder, reranker, cache_dir=out / "embedding_cache")
-    ranker.warm(service.corpus, [service.corpus.aliases[d] for d in DOCS])
-    load_index = time.perf_counter() - t
-    cache = {}
-    doc_ids = [service.corpus.aliases[d] for d in DOCS]
-    for q in questions:
-        t = time.perf_counter()
-        cache[q["question_en"]] = ranker.candidates(
-            service.corpus, doc_ids, q["question_en"]
-        )
-        rows[q["question_id"]]["ranking_seconds"] = round(time.perf_counter() - t, 3)
-    del embedder, reranker, ranker
-    gc.collect()
-    try:
-        import torch
-
-        torch.cuda.empty_cache()
-    except Exception as exc:  # noqa: BLE001 - torch absent or no GPU
-        print(f"  (GPU cache not cleared: {exc})", flush=True)
-
-    writer, llm_identity = None, None
-    if not args.skip_llm:
-        print(f"[3/3] model answers with {args.llm} (Ollama)", flush=True)
-        writer = AnswerWriter(args.llm, base=args.ollama, context=args.context)
-        if hasattr(writer.client, "identity"):
-            llm_identity = writer.client.identity(
-                args.llm
-            )  # fails early if the model is not pulled
-    service.enable_max(CachedRanker(cache), writer)
-    stats = {
-        "verified_points": 0,
-        "rejected_points": 0,
-        "conflicts": 0,
-        "unsupported_answers": 0,
-        "errors": 0,
-    }
-    with open(out / "all_results.jsonl", "w", encoding="utf-8") as jsonl:
-        for i, q in enumerate(questions, 1):
-            qid = q["question_id"]
-            t = time.perf_counter()
-            r = service.analyze(q["question_en"], DOCS, mode="max")
-            rows[qid]["max_seconds_after_ranking"] = round(time.perf_counter() - t, 3)
-            rows[qid]["max"] = r
-            ans = (
-                r["review_supplement"]["model_answer"]
-                if r.get("review_supplement")
-                else None
-            )
-            if ans:
-                if ans.get("error"):
-                    stats["errors"] += 1
-                else:
-                    stats["verified_points"] += sum(
-                        len(d["points"]) for d in ans["documents"]
-                    )
-                    stats["rejected_points"] += ans["rejected_points"]
-                    stats["conflicts"] += len(ans["conflicts"])
-                    stats["unsupported_answers"] += sum(
-                        not d["supported"] for d in ans["documents"]
-                    )
-            (out / "reports" / f"{qid}.html").write_text(
-                to_html(r["report"]), encoding="utf-8"
-            )
-            (out / "reports" / f"{qid}.md").write_text(
-                to_markdown(r["report"]), encoding="utf-8"
-            )
-            jsonl.write(json.dumps(rows[qid], ensure_ascii=False) + "\n")
-            print(
-                f"  {i}/{len(questions)} {qid}: ranking {rows[qid]['ranking_seconds']} s, "
-                f"answer {r.get('timing', {}).get('answer_seconds', '-')} s",
-                flush=True,
-            )
-
-    with open(out / "timings.csv", "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(
-            [
-                "question_id",
-                "split",
-                "fast_seconds",
-                "ranking_seconds",
-                "answer_seconds",
-                "max_total_seconds",
-            ]
-        )
-        for qid, row in rows.items():
-            ans_s = row["max"].get("timing", {}).get("answer_seconds", 0) or 0
-            w.writerow(
-                [
-                    qid,
-                    row["split"],
-                    row["fast_seconds"],
-                    row["ranking_seconds"],
-                    ans_s,
-                    round(row["ranking_seconds"] + row["max_seconds_after_ranking"], 3),
-                ]
-            )
-    n = len(rows)
-    summary = {
-        "questions": n,
-        "models": {
-            "embed": args.embed,
-            "rerank": args.rerank,
-            "llm": None if args.skip_llm else args.llm,
-        },
-        "device": args.device,
-        "gpu": gpu_name(),
-        "python": platform.python_version(),
-        "llm_identity": llm_identity,
-        "index_build_seconds": round(load_index, 1),
-        "mean_fast_seconds": round(
-            sum(r["fast_seconds"] for r in rows.values()) / n, 3
-        ),
-        "mean_ranking_seconds": round(
-            sum(r["ranking_seconds"] for r in rows.values()) / n, 3
-        ),
-        "mean_max_total_seconds": round(
-            sum(
-                r["ranking_seconds"] + r["max_seconds_after_ranking"]
-                for r in rows.values()
-            )
-            / n,
-            3,
-        ),
-        **stats,
-    }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+    if args.phase in ("all", "rank"):
+        phase_rank(args, service, questions, out)
+    if args.phase in ("all", "answer"):
+        phase_answer(args, service, questions, out)
     return 0
 
 

@@ -164,11 +164,17 @@ Run it: open `notebooks/max_performance_eval.ipynb` in Colab (T4) and Run all, o
 ```bash
 .venv/bin/pip install -e '.[max]'           # sentence-transformers, numpy
 ollama pull qwen2.5:14b-instruct-q4_K_M      # and keep `ollama serve` running
-.venv/bin/python scripts/run_max_eval.py --device cuda
+.venv/bin/python scripts/run_max_eval.py --phase rank --device cuda     # fast mode + neural ranking
+.venv/bin/python scripts/run_max_eval.py --phase answer --resume         # model answers, GPU free for Ollama
 ```
 
 It runs the 37 questions of `eval/holdout/questions_all.csv` in fast and max mode and writes
 `outputs/max_eval/all_results.jsonl`, `timings.csv`, `summary.json` and one report per question.
+The two phases run as separate processes because on a 16 GB T4 the embedding models' leftover GPU memory plus
+Qwen 14B with a 12k context crashed the Ollama runner (question 21 of the first run). The default context is now
+10240 tokens and the prompt is sized to it. A failing model call is retried twice, then recorded as an error (it
+appears in `timings.csv` and `summary.json` → `errors`) and the run continues. The output files are rewritten
+after every question, and `--resume` skips questions already in `all_results.jsonl`.
 API: start with `NAVISIO_MAX=1` (optional `NAVISIO_DEVICE`, `NAVISIO_EMBED`, `NAVISIO_RERANK`, `NAVISIO_LLM`) and
 send `"mode": "max"`. The default engine stays offline and CPU-only (AGENTS.md); this mode is never used unless
 requested.

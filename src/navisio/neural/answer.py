@@ -223,36 +223,61 @@ def verify(raw: dict, found: dict, chunks: dict, corpus) -> dict:
 
 
 class AnswerWriter:
+    """Calls the local model with retries; a failed question returns an error record instead of raising."""
+
     def __init__(
         self,
         model: str = LLM_MODEL,
         base: str = "http://127.0.0.1:11434",
-        context: int = 12288,
+        context: int = 10240,
         max_tokens: int = 1800,
         client=None,
+        retries: int = 2,
+        retry_wait: float = 20.0,
     ):
         self.model = model
         self.client = client or Ollama(base, timeout=900)
         self.opts = options(max_tokens, context=context)
+        # Prompt budget: ~2.8 characters per token for Italian legal text, leaving room for the system
+        # prompt and the answer, so long questions never overflow the context window.
+        self.char_budget = max(8000, int(2.8 * (context - max_tokens - 700)))
+        self.retries, self.retry_wait = retries, retry_wait
 
     def answer(self, corpus, found: dict, question: str) -> dict:
-        messages, chunks = build_messages(corpus, found, question)
+        messages, chunks = build_messages(corpus, found, question, self.char_budget)
+        attempts, last_error = 0, None
         t = time.perf_counter()
-        reply = self.client.chat(self.model, messages, SCHEMA, self.opts)
-        seconds = time.perf_counter() - t
-        try:
-            raw = json.loads(reply["message"]["content"])
-        except (KeyError, json.JSONDecodeError) as exc:
+        while attempts <= self.retries:
+            attempts += 1
+            try:
+                reply = self.client.chat(self.model, messages, SCHEMA, self.opts)
+                raw = json.loads(reply["message"]["content"])
+                break
+            except (
+                ValueError,
+                KeyError,
+                OSError,
+            ) as exc:  # HTTP 500 runner crash, timeout, bad JSON
+                last_error = f"{type(exc).__name__}: {exc}"
+                if attempts <= self.retries:
+                    time.sleep(
+                        self.retry_wait
+                    )  # Ollama restarts its runner on the next request
+        else:
             return {
                 "model": self.model,
-                "error": f"invalid JSON: {exc}",
-                "seconds": round(seconds, 2),
+                "error": last_error,
+                "attempts": attempts,
+                "seconds": round(time.perf_counter() - t, 2),
                 "documents": [],
+                "conflicts": [],
+                "rejected_points": 0,
             }
         checked = verify(raw, found, chunks, corpus)
         return {
             "model": self.model,
-            "seconds": round(seconds, 2),
+            "seconds": round(time.perf_counter() - t, 2),
+            "attempts": attempts,
             "eval_tokens": reply.get("eval_count"),
             "prompt_tokens": reply.get("prompt_eval_count"),
             **checked,

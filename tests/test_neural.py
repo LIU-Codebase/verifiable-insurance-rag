@@ -194,8 +194,7 @@ def test_verify_rejects_chunk_from_another_document(service):
     assert out["rejected_points"] == 1 and out["documents"][0]["points"] == []
 
 
-def test_run_max_eval_script_end_to_end(tmp_path, monkeypatch):
-    """The evaluation script with stand-in models: outputs, timings and summary are written."""
+def _script(monkeypatch, client_factory):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
@@ -208,23 +207,84 @@ def test_run_max_eval_script_end_to_end(tmp_path, monkeypatch):
 
     class Writer(AnswerWriter):
         def __init__(self, *a, **k):
-            super().__init__(client=FakeOllama())
+            super().__init__(client=client_factory(), retry_wait=0)
 
     monkeypatch.setattr(mod, "AnswerWriter", Writer)
+    return mod
+
+
+class CrashingOllama(FakeOllama):
+    """Fails like an out-of-memory runner: always, or only on the first call."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = failures
+
+    def chat(self, model, messages, schema, options):
+        if self.failures:
+            self.failures -= 1
+            raise ValueError(
+                'Ollama chat HTTP 500: {"error":"model runner has unexpectedly stopped"}'
+            )
+        return super().chat(model, messages, schema, options)
+
+
+def test_run_max_eval_two_phases_and_resume(tmp_path, monkeypatch):
     out = tmp_path / "max"
+    mod = _script(monkeypatch, FakeOllama)
+    ids = ["BIZ-HO-04", "BIZ-HC-06", "BIZ-HD-02"]
     assert (
         mod.main(
-            ["--out", str(out), "--device", "cpu", "--only", "BIZ-HO-04", "BIZ-HC-06"]
+            ["--phase", "rank", "--out", str(out), "--device", "cpu", "--only", *ids]
         )
         == 0
     )
-    lines = (out / "all_results.jsonl").read_text().splitlines()
+    assert set(json.loads((out / "rankings.json").read_text())["questions"]) == set(ids)
+    assert mod.main(["--phase", "answer", "--out", str(out), "--only", *ids[:2]]) == 0
+    assert len((out / "all_results.jsonl").read_text().splitlines()) == 2
     assert (
-        len(lines) == 2
-        and json.loads(lines[0])["max"]["review_supplement"]["model_answer"]
+        mod.main(["--phase", "answer", "--out", str(out), "--resume", "--only", *ids])
+        == 0
+    )
+    lines = [
+        json.loads(x) for x in (out / "all_results.jsonl").read_text().splitlines()
+    ]
+    assert [x["question_id"] for x in lines] == ids
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["questions"] == 3 and summary["errors"] == 0
+    assert (out / "timings.csv").read_text().count("\n") == 4 and (
+        out / "reports" / "BIZ-HD-02.html"
+    ).exists()
+
+
+def test_runner_crash_is_retried_then_recorded(tmp_path, monkeypatch):
+    out = tmp_path / "max"
+    mod = _script(
+        monkeypatch, lambda: CrashingOllama(failures=1)
+    )  # one crash, then success
+    assert (
+        mod.main(
+            [
+                "--phase",
+                "all",
+                "--out",
+                str(out),
+                "--device",
+                "cpu",
+                "--only",
+                "BIZ-HO-04",
+            ]
+        )
+        == 0
+    )
+    row = json.loads((out / "all_results.jsonl").read_text())
+    assert row["max"]["review_supplement"]["model_answer"]["attempts"] == 2
+    mod = _script(monkeypatch, lambda: CrashingOllama(failures=99))  # never recovers
+    assert (
+        mod.main(["--phase", "answer", "--out", str(out), "--only", "BIZ-HO-04"]) == 0
     )
     summary = json.loads((out / "summary.json").read_text())
-    assert summary["questions"] == 2 and summary["rejected_points"] >= 2
-    assert (out / "timings.csv").read_text().count("\n") == 3 and (
-        out / "reports" / "BIZ-HO-04.html"
-    ).exists()
+    assert (
+        summary["errors"] == 1
+        and "runner has unexpectedly stopped" in (out / "timings.csv").read_text()
+    )
