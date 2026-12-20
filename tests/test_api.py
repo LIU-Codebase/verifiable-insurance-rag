@@ -118,3 +118,24 @@ def test_document_upload_is_disabled_by_default(client, monkeypatch):
         data={"insurer": "X", "product": "Y", "edition": "Z"},
     )
     assert r.status_code == 403
+
+
+def test_demo_page_and_modes(client):
+    page = client.get("/")
+    assert (
+        page.status_code == 200
+        and "Navisio" in page.text
+        and "/api/v1/report?format=html" in page.text
+    )
+    assert "<script src=" not in page.text  # self-contained, works offline
+    health = client.get("/api/v1/health").json()
+    assert health["modes"] == ["fast"] and health["ingest"] is False
+    r = client.post(
+        "/api/v1/analyze",
+        json={
+            "question": "Snow?",
+            "documents": ["zurich", "allianz"],
+            "mode": "hybrid",
+        },
+    )
+    assert r.status_code == 422 and "not enabled" in r.text

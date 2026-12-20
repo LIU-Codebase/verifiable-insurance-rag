@@ -41,9 +41,10 @@ NAVISIO_REGISTRY=data/kb_registry.json .venv/bin/navisio-api   # serve the KB co
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/v1/health` | status, corpus revision, warnings |
+| GET | `/` | demo page: pick policies, ask a question, read the report (self-contained HTML, uses only the endpoints below) |
+| GET | `/api/v1/health` | status, corpus revision, warnings, accepted `modes`, whether upload (`ingest`) is enabled |
 | GET | `/api/v1/documents` | documents with aliases, edition, PDF availability |
-| POST | `/api/v1/analyze` | `{question, documents[≥2], top_k=14, expansion_depth=2, include_supplement=true}` → comparisons, facts, evidence, `review_supplement`, `report_markdown` |
+| POST | `/api/v1/analyze` | `{question, documents[≥2], top_k=14, expansion_depth=2, include_supplement=true, mode="fast"\|"hybrid"\|"max"}` → comparisons, facts, evidence, `review_supplement`, `report_markdown`, `report` |
 | GET | `/api/v1/documents/{doc_id}/chunks/{chunk_id}` | chunk text, for highlighting `evidence.start:end` |
 | GET | `/api/v1/documents/{doc_id}/pdf` | the source PDF (open at `#page=N` from `evidence.pages`) |
 
@@ -178,6 +179,39 @@ after every question, and `--resume` skips questions already in `all_results.jso
 API: start with `NAVISIO_MAX=1` (optional `NAVISIO_DEVICE`, `NAVISIO_EMBED`, `NAVISIO_RERANK`, `NAVISIO_LLM`) and
 send `"mode": "max"`. The default engine stays offline and CPU-only (AGENTS.md); this mode is never used unless
 requested.
+
+### Hybrid mode (recommended when a GPU is available)
+
+`"mode": "hybrid"` keeps the rule-chosen articles for every document where the rules recognise the topic (the
+question names a glossary concept and the top article's heading contains it, `provisions.rules_confident`) and asks
+the neural ranker only for the other documents. Each document records `selection: rules | neural`. The model then
+answers from those articles, with the rule-extracted facts and calculations in its prompt and the instruction never
+to contradict them nor to borrow a rule from another section (for instance a legal-protection deadline for a theft
+claim). Answers that disagree with the document structure are marked in the report summary.
+
+Without the model answer (provision table + frozen facts; replayed on CPU with the saved rankings of the T4 run,
+identical article choices), on the same 37 questions:
+
+| Set | Rules-only (blind first run) | Rules-only (now) | Hybrid, no model | Max report |
+|---|---:|---:|---:|---:|
+| Dev (50 req) | 81.0% | 81.0% | 80.0% | 75.0% |
+| Held-out A (26) | 69.2% | 78.8% | 78.8% | 51.9% |
+| Held-out B (25) | 62.0% | 70.0% | 70.0% | 58.0% |
+| Held-out C (15) | 60.0% | 66.7% | 63.3% | 50.0% |
+| Held-out D (13) | 23.1% | 23.1% | 57.7% | 84.6% |
+| B + C + D (53) | 51.9% | 57.5% | 65.1% | 62.3% |
+| All 37 (129) | 66.7% | 70.9% | 73.6% | 65.1% |
+
+Wrong statements: rules 0, hybrid 1, max 10. "Now" includes the condition-list fix below; it and the hybrid were
+built after these questions had been seen, so only the first column is a blind score. Neural search is used for
+17 of 74 documents. Tried and not adopted: adding the neural top suggestion as an extra row for rule-chosen
+documents (helpful in about 6 cases, noise in about 10: the same unrelated articles recur, e.g. Zurich 1.22,
+Allianz 8.4). The hybrid with the model answer needs a GPU run (notebook section "Hybrid mode").
+
+Condition-list fix (all modes): a condition that is only a lead-in ("sono esclusi i danni:", "L'Impresa non risponde
+dei danni subiti da:") now carries the start of its list, cut after the last complete item within 420 characters
+and still one exact chunk span; numbers such as "punto 2.9" no longer split a sentence; a fragment already inside
+a longer condition is dropped.
 
 ### Results of the first real run (Colab T4, 20 Dec 2026)
 

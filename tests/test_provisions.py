@@ -167,3 +167,24 @@ def test_plural_letters_are_parsed():
         'A parziale deroga di quanto disposto dall\'articolo 2.5 - "Le esclusioni", lettere b) e c), della Sezione'
     )
     assert d["letters"] == ["b", "c"]
+
+
+def test_condition_lead_in_carries_its_list_and_numbers_do_not_split(corpus):
+    from navisio.supplement import provisions
+
+    found = provisions.find(
+        corpus,
+        ["zurich_impresa_cga", "allianz_impresa_sicura_2026"],
+        "Is accidental breakage of glass panes (lastre) covered, and are there excluded causes?",
+    )
+    z = next(d for d in found["documents"] if d["doc_id"] == "zurich_impresa_cga")
+    lastre = next(p for p in z["provisions"] if p["article"] == "2.7.11")
+    quotes = [c["source"]["quote"] for c in lastre["conditions"]]
+    lead = next(q for q in quotes if "sono esclusi i danni" in q)
+    assert lead.startswith("Oltre a quanto previsto al punto 2.9")  # not split at "2."
+    assert (
+        "Lucernari" in lead and "grandine" in lead
+    )  # the list items, not just "sono esclusi i danni:"
+    assert not any(
+        a != b and a in b for a in quotes for b in quotes
+    )  # no duplicated fragments

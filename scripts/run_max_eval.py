@@ -5,6 +5,8 @@ Two separate processes are recommended on a 16 GB GPU, so the LLM gets a GPU not
     python scripts/run_max_eval.py --phase rank --device cuda          # fast mode + BGE-M3 / reranker
     python scripts/run_max_eval.py --phase answer --resume              # Qwen answers via Ollama
 
+    python scripts/run_max_eval.py --phase answer --mode hybrid --rankings outputs/max_eval/rankings.json \
+        --out outputs/hybrid_eval --resume                              # hybrid: rules first, neural fallback
     python scripts/run_max_eval.py --phase all --device cuda            # both in one process (big GPUs)
     python scripts/run_max_eval.py --phase answer --llm qwen2.5:32b-instruct-q4_K_M --context 16384   # 40-48 GB
 
@@ -188,8 +190,21 @@ def write_tables(out: Path, meta: dict, llm: str | None, llm_identity) -> dict:
             (r["max"].get("review_supplement") or {}).get("model_answer") or {}
         ).get("error")
     ]
+    neural_docs = sum(
+        d.get("selection") == "neural"
+        for r in rows
+        for dal in [
+            (
+                (r["max"].get("review_supplement") or {}).get("governing_provisions")
+                or {}
+            )
+        ]
+        for d in dal.get("documents", [])
+    )
     summary = {
         "questions": len(rows),
+        "mode": rows[0].get("mode", "max") if rows else None,
+        "documents_chosen_by_neural_search": neural_docs,
         **meta,
         "llm": llm,
         "llm_identity": llm_identity,
@@ -208,7 +223,9 @@ def write_tables(out: Path, meta: dict, llm: str | None, llm_identity) -> dict:
 
 
 def phase_answer(args, service, questions, out: Path) -> None:
-    saved = json.loads((out / "rankings.json").read_text(encoding="utf-8"))
+    saved = json.loads(
+        Path(args.rankings or out / "rankings.json").read_text(encoding="utf-8")
+    )
     rankings, meta = saved["questions"], saved["meta"]
     missing = [q["question_id"] for q in questions if q["question_id"] not in rankings]
     if missing:
@@ -239,14 +256,18 @@ def phase_answer(args, service, questions, out: Path) -> None:
     for i, q in enumerate(todo, 1):
         qid, r0 = q["question_id"], rankings[q["question_id"]]
         t = time.perf_counter()
-        r = service.analyze(q["question_en"], DOCS, mode="max")
+        r = service.analyze(q["question_en"], DOCS, mode=args.mode)
+        used_neural = (
+            "ranking_seconds" in r["timing"]
+        )  # hybrid asks the ranker only when the rules are unsure
         row = {
             "question_id": qid,
             "split": q.get("split"),
             "question": q["question_en"],
             "fast_seconds": r0["fast_seconds"],
-            "ranking_seconds": r0["ranking_seconds"],
+            "ranking_seconds": r0["ranking_seconds"] if used_neural else 0.0,
             "max_seconds_after_ranking": round(time.perf_counter() - t, 3),
+            "mode": args.mode,
             "max": r,
             "fast": service.analyze(q["question_en"], DOCS),
         }
@@ -273,6 +294,12 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--phase", choices=["all", "rank", "answer"], default="all")
+    ap.add_argument(
+        "--mode", choices=["max", "hybrid"], default="max", help="answer-phase mode"
+    )
+    ap.add_argument(
+        "--rankings", help="rankings.json to reuse (default: <out>/rankings.json)"
+    )
     ap.add_argument("--registry", default=str(ROOT / "data" / "document_registry.json"))
     ap.add_argument(
         "--questions", default=str(ROOT / "eval" / "holdout" / "questions_all.csv")

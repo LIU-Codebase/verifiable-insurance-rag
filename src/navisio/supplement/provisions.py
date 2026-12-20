@@ -370,17 +370,17 @@ def _first_sentence(unit: Unit, limit: int = 420):
     return _quote(unit.chunks, None, text, start, end)
 
 
+BOUNDARY = re.compile(
+    r"(?<!\d)\.|\.(?!\d)|[;\n]"
+)  # a dot between digits (punto 2.9) is not a boundary
+
+
 def _sentence_around(text: str, pos: int, limit: int = 260) -> tuple[int, int]:
-    start = (
-        max(text.rfind(".", 0, pos), text.rfind(";", 0, pos), text.rfind("\n", 0, pos))
-        + 1
-    )
-    end_candidates = [
-        i
-        for i in (text.find(".", pos), text.find(";", pos), text.find("\n", pos))
-        if i >= 0
-    ]
-    end = min(end_candidates) + 1 if end_candidates else len(text)
+    window = max(0, pos - limit - 1)
+    before = [m.start() for m in BOUNDARY.finditer(text, window, pos)]
+    start = (before[-1] + 1) if before else 0
+    after = BOUNDARY.search(text, pos)
+    end = after.start() + 1 if after else len(text)
     start = max(start, pos - limit)
     end = min(end, pos + limit)
     while start < end and text[start].isspace():
@@ -419,14 +419,45 @@ def _conditions(unit: Unit, skip: tuple[int, int] | None, terms=(), cap: int = 3
         q = _quote(unit.chunks, None, unit.text, s, e)
         if not q or len(q["quote"]) <= 25:
             continue
-        sentence = unit.text[s:e]
+        if unit.text[s:e].rstrip().endswith(":"):
+            q = (
+                _with_list(unit, s, e) or q
+            )  # a lead-in sentence is useless without its list
+        sentence = q["quote"]
         rel = sum(w for _, t, w, _ in terms if _hits(t, sentence))
         rel += 0.5 if STRONG_CUE.search(sentence) else 0.0
         found.append((rel, s, {"cue": _strip(m.group(0)).lower(), "source": q}))
         if len(found) >= 40:
             break
+    quotes = [item["source"]["quote"] for _, _, item in found]
+    found = [  # drop a fragment already contained in a longer condition (e.g. a list lead-in plus its items)
+        f
+        for f in found
+        if not any(
+            f[2]["source"]["quote"] in q and f[2]["source"]["quote"] != q
+            for q in quotes
+        )
+    ]
     best = sorted(found, key=lambda x: (-x[0], x[1]))[:cap]
     return [item for _, _, item in sorted(best, key=lambda x: x[1])]
+
+
+def _with_list(unit: Unit, s: int, e: int, limit: int = 420) -> dict | None:
+    """The lead-in sentence ``[s, e)`` (ending with ':') plus the start of the list it introduces.
+
+    The list is cut after its last complete item (';' or '.') within ``limit`` characters; the result must
+    still be one exact span of a single chunk, otherwise None.
+    """
+    tail = unit.text[e : e + limit]
+    nxt = re.search(
+        r"\n\s*\n(?!\s*(?:[a-z]\)|n\s|[-•–]|\d+[.)]))", tail
+    )  # paragraph that is not a list item
+    if nxt:
+        tail = tail[: nxt.start()]
+    cut = max(tail.rfind(";"), tail.rfind("."))
+    if cut < 8:
+        return None
+    return _quote(unit.chunks, None, unit.text, s, e + cut + 1)
 
 
 def _span_in(unit: Unit, q: dict | None) -> tuple[int, int] | None:
@@ -584,10 +615,10 @@ def find(
         units = _units(doc)
         if candidates is not None and doc_id in candidates:
             chosen = list(candidates[doc_id])[:per_doc]
+            selection = "neural"
         else:
-            scored = _score(units, terms, question)
-            best = scored[0][0] if scored else 0
-            chosen = [u for sc, u in scored if sc >= 0.45 * best][:per_doc]
+            chosen = _rule_choice(units, terms, question, per_doc)
+            selection = "rules"
         provisions = []
         numbers = {x.number for x in units}
         matched = [
@@ -703,6 +734,7 @@ def find(
                 "status": status,
                 "provisions": provisions,
                 "exclusions": exclusions,
+                "selection": selection,
             }
         )
     if not any(d["provisions"] or d["exclusions"] for d in docs):
@@ -712,8 +744,34 @@ def find(
     return {
         "concepts": sorted({c for c, *_ in terms}),
         "documents": docs,
-        "ranker": "neural" if candidates is not None else "lexical",
+        "ranker": (
+            "lexical"
+            if candidates is None
+            else "neural"
+            if all(d in candidates for d in doc_ids)
+            else "hybrid"
+        ),
     }
+
+
+def _rule_choice(units, terms, question: str, per_doc: int) -> list:
+    scored = _score(units, terms, question)
+    best = scored[0][0] if scored else 0
+    return [u for sc, u in scored if sc >= 0.45 * best][:per_doc]
+
+
+def rules_confident(corpus, doc_id: str, question: str) -> bool:
+    """True when the question names a glossary concept and the rules' top article has it in its heading.
+
+    The hybrid mode keeps the rule-chosen articles for such documents and asks the neural ranker otherwise
+    (topic outside the glossary, or only a section-level match).
+    """
+    terms = _terms(question)
+    focus = [t for t in terms if t[3] != "qualifier"]
+    if not focus:
+        return False
+    chosen = _rule_choice(_units(corpus.documents[doc_id]), terms, question, 1)
+    return bool(chosen) and bool(_heading_concepts(chosen[0].heading, focus))
 
 
 def status_text(d: dict) -> str:

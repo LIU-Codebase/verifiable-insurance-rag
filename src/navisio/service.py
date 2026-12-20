@@ -27,6 +27,28 @@ REVIEW_NOTICE = (
 )
 
 
+MODES = ("fast", "hybrid", "max")
+
+
+def _fact_lines(deterministic: list, extra: dict | None, per_doc: int = 12) -> dict:
+    """Rule-extracted facts per document, shown to the model so it does not contradict them."""
+    out: dict[str, list[str]] = {}
+    for f in deterministic:
+        if f.get("normalized_value") in (None, "", [], {}):
+            continue
+        wording = " ".join((f.get("wording") or "").split())[:160]
+        line = f'- {f["concept"]} = {f["normalized_value"]} (art. {f.get("article")}): "{wording}"'
+        rows = out.setdefault(f["doc_id"], [])
+        if len(rows) < per_doc and line not in rows:
+            rows.append(line)
+    for c in (extra or {}).get("facts", []):
+        wording = " ".join((c.get("wording") or "").split())[:160]
+        rows = out.setdefault(c["doc_id"], [])
+        if len(rows) < per_doc + 4:
+            rows.append(f'- {c["concept"]}: "{wording}"')
+    return out
+
+
 class ServiceError(ValueError):
     pass
 
@@ -134,10 +156,10 @@ class Service:
             raise ServiceError("top_k must be between 1 and 50")
         if not 0 <= expansion_depth <= 8:
             raise ServiceError("expansion_depth must be between 0 and 8")
-        if mode not in ("fast", "max"):
-            raise ServiceError("mode must be 'fast' or 'max'")
-        if mode == "max" and getattr(self, "ranker", None) is None:
-            raise ServiceError("max mode is not enabled on this server")
+        if mode not in MODES:
+            raise ServiceError("mode must be 'fast', 'hybrid' or 'max'")
+        if mode != "fast" and getattr(self, "ranker", None) is None:
+            raise ServiceError(f"{mode} mode is not enabled on this server")
         doc_ids = self.resolve(documents)
         if len(doc_ids) < 2:
             raise ServiceError("Select at least two distinct documents to compare")
@@ -160,19 +182,37 @@ class Service:
                 extra = supplement(self.corpus, result)
                 timing = {}
                 model_answer = ranker_debug = None
-                if mode == "max":
-                    t0 = perf_counter()
-                    candidates, ranker_debug = self.ranker.candidates(
-                        self.corpus, doc_ids, question
+                if mode in ("max", "hybrid"):
+                    # hybrid: rule-chosen articles where the rules recognise the topic, neural elsewhere
+                    need = (
+                        doc_ids
+                        if mode == "max"
+                        else [
+                            d
+                            for d in doc_ids
+                            if not provisions.rules_confident(self.corpus, d, question)
+                        ]
                     )
-                    timing["ranking_seconds"] = round(perf_counter() - t0, 3)
+                    candidates = None
+                    if need:
+                        t0 = perf_counter()
+                        candidates, ranker_debug = self.ranker.candidates(
+                            self.corpus, need, question
+                        )
+                        timing["ranking_seconds"] = round(perf_counter() - t0, 3)
                     governing = provisions.find(
                         self.corpus, doc_ids, question, candidates=candidates
                     )
                     if governing and self.writer is not None:
                         t0 = perf_counter()
                         model_answer = self.writer.answer(
-                            self.corpus, governing, question
+                            self.corpus,
+                            governing,
+                            question,
+                            facts=_fact_lines(files["facts"]["deterministic"], extra)
+                            if mode == "hybrid"
+                            else None,
+                            calculations=calculations if mode == "hybrid" else "",
                         )
                         timing["answer_seconds"] = round(perf_counter() - t0, 3)
                 else:

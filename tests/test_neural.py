@@ -393,3 +393,161 @@ def test_reverify_script_rechecks_a_finished_run(tmp_path, monkeypatch):
     )
     assert row["max"]["review_supplement"]["model_answer"]["reverified"] is True
     assert (tmp_path / "rev" / "reports" / "BIZ-HO-04.html").exists()
+
+
+class SpyRanker:
+    """Records which documents the hybrid mode sends to neural search."""
+
+    def __init__(self, inner):
+        self.inner, self.asked = inner, []
+
+    def candidates(self, corpus, doc_ids, question, k=3):
+        self.asked.append(list(doc_ids))
+        return self.inner.candidates(corpus, doc_ids, question)
+
+
+def test_hybrid_keeps_rule_articles_and_grounds_the_model(service, monkeypatch):
+    from navisio.neural.answer import AnswerWriter
+    from navisio.supplement import provisions
+
+    fake = FakeOllama()
+    spy = SpyRanker(NeuralRanker(HashEmbedder(), OverlapReranker()))
+    docs = ["zurich_impresa_2023", "allianz_impresa_sicura_2026"]
+    ids = ["zurich_impresa_cga", "allianz_impresa_sicura_2026"]
+    service.enable_max(spy, AnswerWriter(client=fake, retry_wait=0))
+    try:
+        q = "Within how many days must a theft be reported to Zurich and Allianz?"
+        assert all(provisions.rules_confident(service.corpus, d, q) for d in ids)
+        r = service.analyze(q, docs, mode="hybrid")
+        assert spy.asked == [] and "ranking_seconds" not in r["timing"]
+        gov = r["review_supplement"]["governing_provisions"]
+        assert gov["ranker"] == "lexical" and {
+            d["selection"] for d in gov["documents"]
+        } == {"rules"}
+        fast = service.analyze(q, docs)["review_supplement"]["governing_provisions"]
+        assert [p["article"] for d in gov["documents"] for p in d["provisions"]] == [
+            p["article"] for d in fast["documents"] for p in d["provisions"]
+        ]
+        prompt = fake.messages[1]["content"]
+        assert "Passages: articles chosen by the rule-based finder" in prompt
+        assert "never contradict them" in fake.messages[0]["content"]
+
+        q2 = "If the business moves its stock and machinery to a new address, does the cover follow them?"
+        assert not any(provisions.rules_confident(service.corpus, d, q2) for d in ids)
+        r2 = service.analyze(q2, docs, mode="hybrid")
+        assert spy.asked == [ids]
+        gov2 = r2["review_supplement"]["governing_provisions"]
+        assert gov2["ranker"] == "neural" and {
+            d["selection"] for d in gov2["documents"]
+        } == {"neural"}
+    finally:
+        service.enable_max(None, None)
+
+
+def test_fact_lines_and_not_found_points_dropped(service):
+    from navisio.neural.answer import verify
+    from navisio.service import _fact_lines
+
+    facts = [
+        {
+            "doc_id": "d",
+            "concept": "notice",
+            "normalized_value": 5,
+            "article": "2.10",
+            "wording": "entro 5  giorni",
+        },
+        {
+            "doc_id": "d",
+            "concept": "empty",
+            "normalized_value": None,
+            "article": "1",
+            "wording": "x",
+        },
+    ]
+    lines = _fact_lines(
+        facts, {"facts": [{"doc_id": "d", "concept": "extra", "wording": "testo"}]}
+    )
+    assert lines == {
+        "d": ['- notice = 5 (art. 2.10): "entro 5 giorni"', '- extra: "testo"']
+    }
+    from types import SimpleNamespace
+
+    chunk = SimpleNamespace(
+        text="Accesso all'area clienti riservata del sito.",
+        pages=(1,),
+        heading_path="H",
+    )
+    corpus = SimpleNamespace(documents={"d": SimpleNamespace(chunks={"c": chunk})})
+    raw = {
+        "documents": [
+            {
+                "doc_id": "d",
+                "status": "not_found",
+                "answer": "",
+                "points": [
+                    {
+                        "statement": "not_found",
+                        "chunk_id": "c",
+                        "quote": "Accesso all'area clienti riservata del sito",
+                    }
+                ],
+            }
+        ]
+    }
+    out = verify(
+        raw,
+        {"documents": [{"doc_id": "d", "status": "provision_found"}]},
+        {"c": ("d", chunk.text)},
+        corpus,
+    )
+    assert (
+        out["documents"][0]["points"] == [] and out["documents"][0]["supported"] is True
+    )
+
+
+def test_run_max_eval_hybrid_reuses_rankings(tmp_path, monkeypatch):
+    out, hyb = tmp_path / "max", tmp_path / "hybrid"
+    mod = _script(monkeypatch, FakeOllama)
+    ids = [
+        "BIZ-HO-04",
+        "BIZ-HD-03",
+    ]  # rules recognise snow; moving house is outside the glossary
+    assert (
+        mod.main(
+            ["--phase", "rank", "--out", str(out), "--device", "cpu", "--only", *ids]
+        )
+        == 0
+    )
+    assert (
+        mod.main(
+            [
+                "--phase",
+                "answer",
+                "--mode",
+                "hybrid",
+                "--rankings",
+                str(out / "rankings.json"),
+                "--out",
+                str(hyb),
+                "--only",
+                *ids,
+            ]
+        )
+        == 0
+    )
+    rows = {
+        json.loads(x)["question_id"]: x
+        for x in (hyb / "all_results.jsonl").read_text().splitlines()
+    }
+    snow, move = json.loads(rows["BIZ-HO-04"]), json.loads(rows["BIZ-HD-03"])
+    sel = lambda r: {
+        d["selection"]
+        for d in r["max"]["review_supplement"]["governing_provisions"]["documents"]
+    }
+    assert sel(snow) == {"rules"} and snow["ranking_seconds"] == 0.0
+    assert sel(move) == {"neural"} and move["mode"] == "hybrid"
+    summary = json.loads((hyb / "summary.json").read_text())
+    assert (
+        summary["mode"] == "hybrid"
+        and summary["documents_chosen_by_neural_search"] == 2
+    )

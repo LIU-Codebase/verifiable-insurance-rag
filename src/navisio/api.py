@@ -56,6 +56,13 @@ class Health(BaseModel):
     corpus_revision: str = Field(description="SHA-256 of the loaded inputs")
     documents: int
     warnings: list[str]
+    modes: list[str] = Field(
+        default=["fast"],
+        description="Analysis modes this server accepts (hybrid/max need NAVISIO_MAX=1)",
+    )
+    ingest: bool = Field(
+        default=False, description="True when POST /api/v1/documents is enabled"
+    )
 
 
 class AnalyzeRequest(BaseModel):
@@ -77,9 +84,13 @@ class AnalyzeRequest(BaseModel):
     expansion_depth: int = Field(
         2, ge=0, le=8, description="Reference hops from selected passages"
     )
-    mode: Literal["fast", "max"] = Field(
+    mode: Literal["fast", "hybrid", "max"] = Field(
         "fast",
-        description="max: neural ranking + quote-checked model answer (server started with NAVISIO_MAX=1)",
+        description=(
+            "fast: rules only (CPU). hybrid: rule-chosen articles where the rules recognise the topic, neural "
+            "search elsewhere, model answer grounded on rule-checked facts. max: neural search for every "
+            "document. hybrid and max need a server started with NAVISIO_MAX=1."
+        ),
     )
     include_supplement: bool = Field(
         True, description="Add the review-only supplement (never merged into facts)"
@@ -219,7 +230,7 @@ def create_app(
     )
     app.state.service = service
     if os.environ.get("NAVISIO_MAX") == "1":
-        # Max-performance mode: models load once at start-up (GPU recommended).
+        # Hybrid / max modes: models load once at start-up (GPU recommended).
         from .neural.answer import LLM_MODEL, AnswerWriter
         from .neural.retrieval import (
             EMBED_MODEL,
@@ -254,7 +265,21 @@ def create_app(
             corpus_revision=service.corpus.revision,
             documents=len(service.corpus.documents),
             warnings=service.corpus.warnings,
+            modes=["fast"]
+            + (
+                ["hybrid", "max"]
+                if getattr(service, "ranker", None) is not None
+                else []
+            ),
+            ingest=os.environ.get("NAVISIO_ALLOW_INGEST") == "1",
         )
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def demo():
+        """Minimal demo front end (pick policies, ask, read the report)."""
+        from .demo import PAGE
+
+        return HTMLResponse(PAGE)
 
     @app.get("/api/v1/documents", response_model=list[DocumentInfo])
     def documents():

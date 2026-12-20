@@ -203,6 +203,7 @@ def build(result: dict) -> dict:
     model_rows = []
     if answer and not answer.get("error"):
         names_by_id = {d["doc_id"]: n for d, n in zip(docs, names)}
+        disagree = {c["doc_id"] for c in answer.get("conflicts", [])}
         for d in answer["documents"]:
             model_rows.append(
                 {
@@ -210,6 +211,7 @@ def build(result: dict) -> dict:
                     "status": d["status"].replace("_", " "),
                     "answer": d["answer"],
                     "supported": d["supported"],
+                    "disagrees": d["doc_id"] in disagree,
                     "points": [
                         {
                             "statement": p["statement"],
@@ -221,7 +223,15 @@ def build(result: dict) -> dict:
                     ],
                 }
             )
-        summary = [f"{r['document']}: {r['answer']}" for r in model_rows] + summary
+        summary = [
+            f"{r['document']}: {r['answer']}"
+            + (
+                " [model and document structure disagree: check the article]"
+                if r["disagrees"]
+                else ""
+            )
+            for r in model_rows
+        ] + summary
     if not summary:
         summary.append(
             "No governing article or structured comparison was established for this question."
@@ -285,7 +295,11 @@ def to_markdown(r: dict) -> str:
             "",
         ]
         for d in m["documents"]:
-            flag = "" if d["supported"] else " (no verified support)"
+            flag = ("" if d["supported"] else " (no verified support)") + (
+                " (model and document structure disagree: check)"
+                if d.get("disagrees")
+                else ""
+            )
             lines.append(f"**{d['document']} — {d['status']}**{flag}: {d['answer']}")
             lines += [
                 f"- {p['statement']} — “{p['quote']}” (p. {', '.join(map(str, p['pages']))})"
@@ -361,7 +375,7 @@ def to_html(r: dict) -> str:
         ]
         for d in m["documents"]:
             block.append(
-                f"<h3>{e(d['document'])} — {e(d['status'])}{'' if d['supported'] else ' (no verified support)'}</h3><p>{e(d['answer'])}</p><ul>"
+                f"<h3>{e(d['document'])} — {e(d['status'])}{'' if d['supported'] else ' (no verified support)'}{' (model and document structure disagree: check)' if d.get('disagrees') else ''}</h3><p>{e(d['answer'])}</p><ul>"
                 + "".join(
                     f"<li>{e(p['statement'])} — <em>“{e(p['quote'])}”</em> (p. {e(', '.join(map(str, p['pages'])))})</li>"
                     for p in d["points"]

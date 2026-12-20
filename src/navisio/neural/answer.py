@@ -79,6 +79,11 @@ Rules:
   conditional (depends on a stated condition) | not_found (the passages do not answer the question).
 - A general policy set does not contain the customer's schedule: never say an optional guarantee applies.
 - Respect the structural findings given for each article unless a passage clearly contradicts them.
+- "Facts checked by rules" were extracted and verified against the contract: never contradict them. If a passage
+  seems to disagree, say so in the answer instead of choosing one.
+- Answer from the part of the policy the question is about (e.g. theft claims -> theft section, liability towards
+  third parties -> liability section). Do not use a deadline, limit or rule from another section (such as legal
+  protection or assistance) for a different kind of claim; if only such passages are given, use not_found.
 - State limits, deadlines, percentages and conditions exactly as written. If unsure, say so and use not_found."""
 
 
@@ -112,12 +117,29 @@ NOTE = {
 }
 
 
+SELECTION = {
+    "rules": "articles chosen by the rule-based finder (heading names the topic)",
+    "neural": "articles chosen by semantic search (check that they fit the question)",
+}
+
+
 def build_messages(
-    corpus, found: dict, question: str, char_budget: int = 26000
+    corpus,
+    found: dict,
+    question: str,
+    char_budget: int = 26000,
+    facts: dict | None = None,
+    calculations: str = "",
 ) -> tuple[list, dict]:
-    """Prompt with per-document passages (chunk ids) and structural findings; returns (messages, chunks)."""
+    """Prompt with per-document passages (chunk ids), structural findings and, if given, rule-checked facts.
+
+    Returns (messages, chunks shown)."""
     chunks = {}
-    per_doc = max(4000, char_budget // max(1, len(found["documents"])))
+    facts = facts or {}
+    fact_chars = sum(len(x) for rows in facts.values() for x in rows) + len(
+        calculations or ""
+    )
+    per_doc = max(4000, (char_budget - fact_chars) // max(1, len(found["documents"])))
     blocks = []
     for d in found["documents"]:
         doc = corpus.documents[d["doc_id"]]
@@ -125,6 +147,10 @@ def build_messages(
             f"## DOCUMENT {d['doc_id']} ({doc.insurer} - {doc.product}, {doc.edition})",
             f"Structural finding: {d['summary']}",
         ]
+        if d.get("selection") in SELECTION:
+            lines.append(f"Passages: {SELECTION[d['selection']]}")
+        if facts.get(d["doc_id"]):
+            lines.append("Facts checked by rules:\n" + "\n".join(facts[d["doc_id"]]))
         used, seen = 0, set()
         ordered = []
         for p in d["provisions"]:
@@ -150,9 +176,15 @@ def build_messages(
             lines.append(f"[chunk_id: {value}]\n{text}")
             used += len(text)
         blocks.append("\n".join(lines))
+    calc = (
+        f"\n\nCALCULATIONS checked by rules:\n{calculations.strip()}"
+        if calculations.strip()
+        else ""
+    )
     user = (
         f"QUESTION: {question}\n\n"
         + "\n\n".join(blocks)
+        + calc
         + "\n\nReturn the JSON for every document listed."
     )
     return [
@@ -216,7 +248,8 @@ def verify(raw: dict, found: dict, chunks: dict, corpus) -> dict:
                     "structural_status": s_status,
                 }
             )
-        verified = [p for p in points if p["verified"]]
+        # a not_found answer has nothing to support: drop its points (a quote "verifies" whatever it cites)
+        verified = [] if status == "not_found" else [p for p in points if p["verified"]]
         out_docs.append(
             {
                 "doc_id": doc_id,
@@ -257,8 +290,17 @@ class AnswerWriter:
         self.char_budget = max(8000, int(2.8 * (context - max_tokens - 700)))
         self.retries, self.retry_wait = retries, retry_wait
 
-    def answer(self, corpus, found: dict, question: str) -> dict:
-        messages, chunks = build_messages(corpus, found, question, self.char_budget)
+    def answer(
+        self,
+        corpus,
+        found: dict,
+        question: str,
+        facts: dict | None = None,
+        calculations: str = "",
+    ) -> dict:
+        messages, chunks = build_messages(
+            corpus, found, question, self.char_budget, facts, calculations
+        )
         attempts, last_error = 0, None
         t = time.perf_counter()
         while attempts <= self.retries:
