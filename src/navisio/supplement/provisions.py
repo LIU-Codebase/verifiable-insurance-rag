@@ -314,7 +314,7 @@ def _build_units(doc) -> list[Unit]:
 
 def _terms(question: str) -> list[tuple[str, str, float, str]]:
     """(concept, Italian term, weight, kind) for the concepts a question names."""
-    weight = {"peril": 3.0, "duty": 2.0, "term": 1.5}
+    weight = {"peril": 3.0, "duty": 2.0, "term": 1.5, "qualifier": 1.0}
     return [
         (name, t, weight[kind], kind)
         for name, terms, kind in concepts(question)
@@ -398,20 +398,35 @@ CONDITION = re.compile(
 )
 
 
-def _conditions(unit: Unit, skip: tuple[int, int] | None, cap: int = 4):
-    """Sentences stating conditions, exclusions, consequences or limits, in reading order."""
-    out, seen = [], set()
+STRONG_CUE = re.compile(
+    r"a(?:lla)? condizione che|solo se|soltanto se|esclus|perdita|decadenza|in regola",
+    re.IGNORECASE,
+)
+
+
+def _conditions(unit: Unit, skip: tuple[int, int] | None, terms=(), cap: int = 3):
+    """Condition, exclusion, consequence or limit sentences, the most relevant to the question first.
+
+    Relevance = question terms in the sentence (weighted) + a small bonus for strong cues; ties and
+    zero-relevance sentences keep reading order. Output is in reading order.
+    """
+    found, seen = [], set()
     for m in CONDITION.finditer(unit.text):
         s, e = _sentence_around(unit.text, m.start(), limit=320)
         if (s, e) in seen or (skip and s < skip[1] and e > skip[0]):
             continue
         seen.add((s, e))
         q = _quote(unit.chunks, None, unit.text, s, e)
-        if q and len(q["quote"]) > 25:
-            out.append({"cue": _strip(m.group(0)).lower(), "source": q})
-        if len(out) >= cap:
+        if not q or len(q["quote"]) <= 25:
+            continue
+        sentence = unit.text[s:e]
+        rel = sum(w for _, t, w, _ in terms if _hits(t, sentence))
+        rel += 0.5 if STRONG_CUE.search(sentence) else 0.0
+        found.append((rel, s, {"cue": _strip(m.group(0)).lower(), "source": q}))
+        if len(found) >= 40:
             break
-    return out
+    best = sorted(found, key=lambda x: (-x[0], x[1]))[:cap]
+    return [item for _, _, item in sorted(best, key=lambda x: x[1])]
 
 
 def _span_in(unit: Unit, q: dict | None) -> tuple[int, int] | None:
@@ -482,6 +497,7 @@ COVERAGE_QUESTION = re.compile(
 
 
 def _score(units: list[Unit], terms, question: str = "") -> list[tuple[float, Unit]]:
+    terms = [t for t in terms if t[3] != "qualifier"]
     kinds = {k for *_, k in terms}
     focus_kinds = (
         {"duty", "term"} & kinds
@@ -560,7 +576,18 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
         chosen = [u for sc, u in scored if sc >= 0.45 * best][:per_doc]
         provisions = []
         numbers = {x.number for x in units}
-        for u in chosen:
+        matched = [
+            (
+                u,
+                "heading"
+                if _heading_concepts(
+                    u.heading, [t for t in terms if t[3] != "qualifier"]
+                )
+                else "section",
+            )
+            for u in chosen
+        ]
+        for u, how in matched:
             m = derogation(u.text)
             if m and m["article"] not in numbers and "." not in m["article"]:
                 m = None
@@ -594,9 +621,10 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
                     ),
                     "derogates": m,
                     "concepts": sorted(_heading_concepts(u.heading, terms)),
+                    "match": how,
                     "opening": (opening := _first_sentence(u)),
                     "figures": _figures(u),
-                    "conditions": _conditions(u, _span_in(u, opening)),
+                    "conditions": _conditions(u, _span_in(u, opening), terms),
                 }
             )
         exclusions = []
@@ -634,7 +662,9 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
                     )
                 if len(exclusions) >= 4:
                     break
-        top = provisions[0] if provisions else None
+        top = next(
+            (p for p in provisions if p["match"] != "text"), None
+        )  # status never from a text match
         if top is None:
             status = (
                 "excluded_in_general_terms" if exclusions else "no_matching_provision"
@@ -669,7 +699,7 @@ def find(corpus, doc_ids: list[str], question: str, per_doc: int = 3) -> dict | 
 
 def status_text(d: dict) -> str:
     """One sentence about the cited articles only; never a finding of customer cover."""
-    p = d["provisions"][0] if d["provisions"] else None
+    p = next((x for x in d["provisions"] if x.get("match") != "text"), None)
     excl = sorted({e["article"] for e in d["exclusions"]})
     art = f"art. {p['article']}" if p else ""
     return {

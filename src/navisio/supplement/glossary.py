@@ -7,7 +7,8 @@ word prefixes (``"sovraccaric"`` matches ``"sovraccarico"``).
 
 Each entry: (concept, English pattern, Italian terms, kind).  ``kind`` is
 ``"peril"`` for events/assets that policies grant or exclude, ``"duty"`` for
-obligations and procedures, ``"term"`` for contract mechanics.
+obligations and procedures, ``"term"`` for contract mechanics, ``"qualifier"`` for
+words that pick the relevant sentence inside an article but never choose the article.
 """
 
 import re

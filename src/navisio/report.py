@@ -84,12 +84,13 @@ def build(result: dict) -> dict:
             for cells in rows.values():
                 cells.append("—")
             continue
-        top = g["provisions"][0] if g["provisions"] else None
+        top = next((p for p in g["provisions"] if p.get("match") != "text"), None)
         rows["Status in the general terms"].append(STATUS_LABEL[g["status"]])
         rows["Governing article"].append(
             "; ".join(
                 f"Art. {p['article']} {_clean(_title(p), 60)}"
-                for p in g["provisions"][:3]
+                + (" (found in text)" if p.get("match") == "text" else "")
+                for p in g["provisions"][:4]
             )
             or "—"
         )

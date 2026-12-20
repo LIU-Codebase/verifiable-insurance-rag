@@ -119,8 +119,8 @@ recognised; the layer then says "no activation condition detected" rather than g
 
 ## 5. Accuracy evaluation (summary)
 
-An AI-written answer key with exact Italian quotes (154 quotes, all verified against the PDFs) for 31 questions:
-10 development, 7 held-out A, 8 held-out B, 6 held-out C. Held-out B was written before the engine was run on it and after the
+An AI-written answer key with exact Italian quotes (172 quotes, all verified against the PDFs) for 37 questions:
+10 development, 7 held-out A, 8 held-out B, 6 held-out C, 6 held-out D. Held-out B was written before the engine was run on it and after the
 code was frozen. Scores: correct 1, partial 0.5, missing 0.
 
 | Set | Frozen MVP | 19 Dec combined | With provision layer |
@@ -129,9 +129,16 @@ code was frozen. Scores: correct 1, partial 0.5, missing 0.
 | Held-out A (26; seen while fixing) | 1.9% | 1.9% | 69.2% |
 | **Held-out B (25; blind)** | 0.0% | n/a | **62.0%** |
 | **Held-out C (15; blind, after the end-to-end and condition-sentence changes)** | 6.7% | n/a | **60.0%** |
+| **Held-out D (13; blind, after relevance-ranked condition sentences)** | 0.0% | n/a | **23.1%** |
 
-Precision: none of the 72 distinct valued claims of the deterministic engine contradicts the contract. Of 91
-provision-layer statements, 5 were wrong or misleading (dev 1, held-out B 2, held-out C 2); four causes are fixed
+Held-out D shows the ceiling of the CPU-only finder: 4 of its 6 topics (demolition costs, relocation, indemnity
+payment deadline, goods in custody) have no entry in the hand-written English-Italian glossary, so no article is
+found. B and C scored higher partly because their topics were covered. Next step: replace glossary-based article
+finding with a small multilingual embedding model (e.g. the team's BGE-M3, or multilingual-e5), keeping the
+deterministic activation, buy-back and quote checks.
+
+Precision: none of the 72 distinct valued claims of the deterministic engine contradicts the contract. Of 101
+provision-layer statements, 6 were wrong or misleading (dev 1, held-out B 2, held-out C 2, held-out D 1); four causes are fixed
 with tests after the respective evaluation, one (product "contaminazione" read as pollution) is documented.
 
 Limits: one AI annotator, no insurance professional; small question sets; the key and judgements are kept
